@@ -1,0 +1,27 @@
+schema_version = "1.0.0"
+
+# アドオンのメタ情報
+id = "blender_krita_layer_transfer"
+version = "1.0.0"
+name = "Blender Krita Layer Transfer"
+tagline = "Transfer layers between Blender and Krita"
+maintainer = "Your Name <your.email@example.com>"
+type = "add-on"
+
+# サポートするプラットフォーム
+platforms = ["windows-x64", "macos-arm64", "linux-x64"]
+
+# Blenderバージョン要件
+blender_version_min = "4.5.0"
+
+# ライセンス
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+# 権限
+[permissions]
+# ファイルシステムアクセス（Kritaファイルの読み書き）
+files = "Import/export Krita files"
+# ネットワークアクセス（将来的な機能拡張用）
+network = "Optional: For future cloud sync features"
