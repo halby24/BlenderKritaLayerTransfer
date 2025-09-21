@@ -12,8 +12,10 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import bpy
-from bpy.props import StringProperty, BoolProperty, EnumProperty
+from bpy.props import StringProperty, BoolProperty, EnumProperty, CollectionProperty, IntProperty
 from bpy.types import Operator, Panel, PropertyGroup
+from .krita_xmlrpc_client import KritaXMLRPCClient, KritaServerError, KritaConnectionError
+import threading
 
 bl_info = {
     "name": "Blender Krita Layer Transfer",
@@ -28,32 +30,52 @@ bl_info = {
 }
 
 
+class KritaLayerItem(PropertyGroup):
+    """Kritaレイヤー情報を保持するプロパティ"""
+    layer_id: StringProperty(name="Layer ID", default="")
+    layer_name: StringProperty(name="Layer Name", default="")
+    visible: BoolProperty(name="Visible", default=True)
+    opacity: IntProperty(name="Opacity", default=100, min=0, max=100)
+    width: IntProperty(name="Width", default=0)
+    height: IntProperty(name="Height", default=0)
+    blend_mode: StringProperty(name="Blend Mode", default="normal")
+    
+    # 新しいフィールド
+    layer_type: StringProperty(name="Layer Type", default="paintlayer")
+    depth: IntProperty(name="Depth", default=0, min=0)
+    locked: BoolProperty(name="Locked", default=False)
+    pinned: BoolProperty(name="Pinned", default=False)
+    x: IntProperty(name="X Position", default=0)
+    y: IntProperty(name="Y Position", default=0)
+    color_label: IntProperty(name="Color Label", default=0, min=0, max=255)
+    position_in_parent: IntProperty(name="Position in Parent", default=0)
+    has_mask: BoolProperty(name="Has Mask", default=False)
+
+
 class KritaTransferProperties(PropertyGroup):
     """プロパティグループ：アドオンの設定を保持"""
 
-    krita_file_path: StringProperty(
-        name="Krita File",
-        description="Path to the Krita (.kra) file",
-        subtype='FILE_PATH',
-        default=""
+    # XMLRPCサーバー設定
+    xmlrpc_host: StringProperty(
+        name="Host",
+        description="Krita XMLRPC server host",
+        default="localhost"
     )
 
-    export_format: EnumProperty(
-        name="Export Format",
-        description="Format for exporting layers",
-        items=[
-            ('PNG', "PNG", "Export as PNG format"),
-            ('EXR', "EXR", "Export as OpenEXR format"),
-            ('TIFF', "TIFF", "Export as TIFF format"),
-        ],
-        default='PNG'
+    xmlrpc_port: IntProperty(
+        name="Port",
+        description="Krita XMLRPC server port",
+        default=9001,
+        min=1024,
+        max=65535
     )
 
-    auto_update: BoolProperty(
-        name="Auto Update",
-        description="Automatically update when file changes",
-        default=False
-    )
+    # Kritaレイヤー一覧
+    krita_layers: CollectionProperty(type=KritaLayerItem)
+    selected_layer_index: IntProperty(default=-1)
+
+    # 接続状態
+    is_connected: BoolProperty(default=False)
 
 
 class KRITA_OT_import_layers(Operator):
@@ -103,6 +125,298 @@ class KRITA_OT_sync_layers(Operator):
         return {'FINISHED'}
 
 
+class KRITA_OT_connect_server(Operator):
+    """Kritaサーバーに接続"""
+    bl_idname = "krita.connect_server"
+    bl_label = "Connect to Krita"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        try:
+            client = KritaXMLRPCClient(host=props.xmlrpc_host, port=props.xmlrpc_port)
+            if client.connect():
+                props.is_connected = True
+                self.report({'INFO'}, f"Kritaサーバーに接続しました ({props.xmlrpc_host}:{props.xmlrpc_port})")
+                
+                # 接続成功時にレイヤー情報を自動取得
+                bpy.ops.krita.refresh_layers()
+            else:
+                props.is_connected = False
+                self.report({'ERROR'}, "Kritaサーバーに接続できませんでした")
+                
+        except KritaConnectionError as e:
+            props.is_connected = False
+            self.report({'ERROR'}, f"接続エラー: {str(e)}")
+        except Exception as e:
+            props.is_connected = False
+            self.report({'ERROR'}, f"予期しないエラー: {str(e)}")
+            
+        return {'FINISHED'}
+
+
+class KRITA_OT_disconnect_server(Operator):
+    """Kritaサーバーから切断"""
+    bl_idname = "krita.disconnect_server"
+    bl_label = "Disconnect from Krita"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        props.is_connected = False
+        props.krita_layers.clear()
+        self.report({'INFO'}, "Kritaサーバーから切断しました")
+        return {'FINISHED'}
+
+
+class KRITA_OT_refresh_layers(Operator):
+    """Kritaレイヤー情報を更新"""
+    bl_idname = "krita.refresh_layers"
+    bl_label = "Refresh Layers"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        if not props.is_connected:
+            self.report({'ERROR'}, "Kritaサーバーに接続されていません")
+            return {'CANCELLED'}
+        
+        try:
+            client = KritaXMLRPCClient(host=props.xmlrpc_host, port=props.xmlrpc_port)
+            if client.connect():
+                layers = client.get_layers()
+                
+                # データの妥当性チェック
+                if not isinstance(layers, list):
+                    self.report({'ERROR'}, f"サーバーから無効なデータ形式を受信: {type(layers)}")
+                    return {'CANCELLED'}
+                
+                # 既存のレイヤー情報をクリア
+                props.krita_layers.clear()
+                
+                # 新しいレイヤー情報を追加
+                for layer_data in layers:
+                    # デバッグ用ログ
+                    print(f"Layer data type: {type(layer_data)}")
+                    print(f"Layer data: {layer_data}")
+                    
+                    # データが辞書でない場合はスキップ
+                    if not isinstance(layer_data, dict):
+                        print(f"Skipping non-dict layer data: {layer_data}")
+                        continue
+                    
+                    layer_item = props.krita_layers.add()
+                    
+                    # 安全な値の取得とタイプチェック
+                    layer_id = layer_data.get('id', '')
+                    if not isinstance(layer_id, str):
+                        layer_id = str(layer_id) if layer_id is not None else ''
+                    layer_item.layer_id = layer_id
+                    
+                    layer_name = layer_data.get('name', '')
+                    if not isinstance(layer_name, str):
+                        layer_name = str(layer_name) if layer_name is not None else ''
+                    layer_item.layer_name = layer_name
+                    
+                    visible = layer_data.get('visible', True)
+                    if not isinstance(visible, bool):
+                        visible = bool(visible) if visible is not None else True
+                    layer_item.visible = visible
+                    
+                    # 不透明度の変換（0-255 → 0-100）
+                    opacity = layer_data.get('opacity', 255)
+                    if not isinstance(opacity, (int, float)):
+                        opacity = 255
+                    if opacity > 100:  # 255スケールの場合
+                        opacity = int(opacity * 100 / 255)
+                    layer_item.opacity = max(0, min(100, int(opacity)))
+                    
+                    # サイズ情報の安全な取得
+                    width = layer_data.get('width', 0)
+                    if not isinstance(width, (int, float)):
+                        width = 0
+                    layer_item.width = int(width)
+                    
+                    height = layer_data.get('height', 0)
+                    if not isinstance(height, (int, float)):
+                        height = 0
+                    layer_item.height = int(height)
+                    
+                    blend_mode = layer_data.get('blend_mode', 'normal')
+                    if not isinstance(blend_mode, str):
+                        blend_mode = str(blend_mode) if blend_mode is not None else 'normal'
+                    layer_item.blend_mode = blend_mode
+                    
+                    # 新しいフィールドの安全な設定
+                    layer_type = layer_data.get('type', 'paintlayer')
+                    if not isinstance(layer_type, str):
+                        layer_type = str(layer_type) if layer_type is not None else 'paintlayer'
+                    layer_item.layer_type = layer_type
+                    
+                    depth = layer_data.get('depth', 0)
+                    if not isinstance(depth, (int, float)):
+                        depth = 0
+                    layer_item.depth = max(0, int(depth))
+                    
+                    locked = layer_data.get('locked', False)
+                    if not isinstance(locked, bool):
+                        locked = bool(locked) if locked is not None else False
+                    layer_item.locked = locked
+                    
+                    pinned = layer_data.get('pinned', False)
+                    if not isinstance(pinned, bool):
+                        pinned = bool(pinned) if pinned is not None else False
+                    layer_item.pinned = pinned
+                    
+                    x = layer_data.get('x', 0)
+                    if not isinstance(x, (int, float)):
+                        x = 0
+                    layer_item.x = int(x)
+                    
+                    y = layer_data.get('y', 0)
+                    if not isinstance(y, (int, float)):
+                        y = 0
+                    layer_item.y = int(y)
+                    
+                    color_label = layer_data.get('color_label', 0)
+                    if not isinstance(color_label, (int, float)):
+                        color_label = 0
+                    layer_item.color_label = max(0, min(255, int(color_label)))
+                    
+                    position_in_parent = layer_data.get('position_in_parent', 0)
+                    if not isinstance(position_in_parent, (int, float)):
+                        position_in_parent = 0
+                    layer_item.position_in_parent = int(position_in_parent)
+                    
+                    has_mask = layer_data.get('has_mask', False)
+                    if not isinstance(has_mask, bool):
+                        has_mask = bool(has_mask) if has_mask is not None else False
+                    layer_item.has_mask = has_mask
+                
+                self.report({'INFO'}, f"{len(layers)}個のレイヤーを取得しました")
+                client.disconnect()
+            else:
+                props.is_connected = False
+                self.report({'ERROR'}, "Kritaサーバーとの通信に失敗しました")
+                
+        except KritaServerError as e:
+            props.is_connected = False
+            error_msg = f"Kritaサーバーエラー: {str(e)}"
+            if hasattr(e, 'error_code') and e.error_code:
+                error_msg += f" (コード: {e.error_code})"
+            self.report({'ERROR'}, error_msg)
+        except Exception as e:
+            props.is_connected = False
+            # デバッグ情報も出力
+            import traceback
+            print(f"レイヤー取得エラーの詳細:")
+            print(f"エラータイプ: {type(e)}")
+            print(f"エラーメッセージ: {str(e)}")
+            print(f"トレースバック:")
+            traceback.print_exc()
+            self.report({'ERROR'}, f"レイヤー取得エラー: {str(e)}")
+            
+        return {'FINISHED'}
+
+
+class KRITA_OT_toggle_layer_visibility(Operator):
+    """レイヤーの表示/非表示を切り替え"""
+    bl_idname = "krita.toggle_layer_visibility"
+    bl_label = "Toggle Layer Visibility"
+    bl_options = {'REGISTER'}
+
+    layer_index: IntProperty()
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        if not props.is_connected or self.layer_index >= len(props.krita_layers):
+            return {'CANCELLED'}
+        
+        layer_item = props.krita_layers[self.layer_index]
+        
+        # ロックされたレイヤーの操作を制限
+        if layer_item.locked:
+            self.report({'WARNING'}, f"レイヤー '{layer_item.layer_name}' はロックされています")
+            return {'CANCELLED'}
+        
+        try:
+            client = KritaXMLRPCClient(host=props.xmlrpc_host, port=props.xmlrpc_port)
+            if client.connect():
+                new_visibility = not layer_item.visible
+                success = client.set_layer_visible(layer_item.layer_id, new_visibility)
+                
+                if success:
+                    layer_item.visible = new_visibility
+                    self.report({'INFO'}, f"レイヤー '{layer_item.layer_name}' の表示を{'ON' if new_visibility else 'OFF'}にしました")
+                else:
+                    self.report({'ERROR'}, "表示状態の変更に失敗しました")
+                
+                client.disconnect()
+            else:
+                self.report({'ERROR'}, "Kritaサーバーとの通信に失敗しました")
+                
+        except KritaServerError as e:
+            error_msg = f"Kritaサーバーエラー: {str(e)}"
+            if hasattr(e, 'error_code') and e.error_code:
+                error_msg += f" (コード: {e.error_code})"
+            self.report({'ERROR'}, error_msg)
+        except Exception as e:
+            self.report({'ERROR'}, f"エラー: {str(e)}")
+            
+        return {'FINISHED'}
+
+
+class KRITA_OT_set_layer_opacity(Operator):
+    """レイヤーの不透明度を設定"""
+    bl_idname = "krita.set_layer_opacity"
+    bl_label = "Set Layer Opacity"
+    bl_options = {'REGISTER'}
+
+    layer_index: IntProperty()
+    opacity: IntProperty(min=0, max=100)
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        if not props.is_connected or self.layer_index >= len(props.krita_layers):
+            return {'CANCELLED'}
+        
+        layer_item = props.krita_layers[self.layer_index]
+        
+        # ロックされたレイヤーの操作を制限
+        if layer_item.locked:
+            self.report({'WARNING'}, f"レイヤー '{layer_item.layer_name}' はロックされています")
+            return {'CANCELLED'}
+        
+        try:
+            client = KritaXMLRPCClient(host=props.xmlrpc_host, port=props.xmlrpc_port)
+            if client.connect():
+                success = client.set_layer_opacity(layer_item.layer_id, self.opacity)
+                
+                if success:
+                    layer_item.opacity = self.opacity
+                    self.report({'INFO'}, f"レイヤー '{layer_item.layer_name}' の不透明度を{self.opacity}%にしました")
+                else:
+                    self.report({'ERROR'}, "不透明度の変更に失敗しました")
+                
+                client.disconnect()
+            else:
+                self.report({'ERROR'}, "Kritaサーバーとの通信に失敗しました")
+                
+        except KritaServerError as e:
+            error_msg = f"Kritaサーバーエラー: {str(e)}"
+            if hasattr(e, 'error_code') and e.error_code:
+                error_msg += f" (コード: {e.error_code})"
+            self.report({'ERROR'}, error_msg)
+        except Exception as e:
+            self.report({'ERROR'}, f"エラー: {str(e)}")
+            
+        return {'FINISHED'}
+
+
 class VIEW3D_PT_krita_transfer(Panel):
     """サイドバーパネル"""
     bl_label = "Krita Layer Transfer"
@@ -115,16 +429,29 @@ class VIEW3D_PT_krita_transfer(Panel):
         layout = self.layout
         props = context.scene.krita_transfer_props
 
-        # ファイルパス設定
-        col = layout.column(align=True)
-        col.label(text="Krita File:")
-        col.prop(props, "krita_file_path", text="")
+        # サーバー接続設定
+        box = layout.box()
+        box.label(text="Krita Server Connection:", icon='NETWORK_DRIVE')
+        
+        row = box.row(align=True)
+        row.prop(props, "xmlrpc_host", text="Host")
+        row.prop(props, "xmlrpc_port", text="Port")
+        
+        row = box.row(align=True)
+        if props.is_connected:
+            row.operator("krita.disconnect_server", text="Disconnect", icon='UNLINKED')
+            row.operator("krita.refresh_layers", text="", icon='FILE_REFRESH')
+        else:
+            row.operator("krita.connect_server", text="Connect", icon='LINKED')
 
-        # エクスポート設定
-        col = layout.column(align=True)
-        col.label(text="Export Settings:")
-        col.prop(props, "export_format")
-        col.prop(props, "auto_update")
+        # 接続状態表示
+        status_row = box.row()
+        if props.is_connected:
+            status_row.label(text="✓ Connected", icon='CHECKMARK')
+        else:
+            status_row.label(text="✗ Disconnected", icon='X')
+
+        layout.separator()
 
         # 操作ボタン
         col = layout.column(align=True)
@@ -135,13 +462,130 @@ class VIEW3D_PT_krita_transfer(Panel):
         col.operator("krita.sync_layers", icon='FILE_REFRESH')
 
 
+class VIEW3D_PT_krita_layers(Panel):
+    """Kritaレイヤー一覧パネル"""
+    bl_label = "Krita Layers"
+    bl_idname = "VIEW3D_PT_krita_layers"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Krita Transfer"
+    bl_parent_id = "VIEW3D_PT_krita_transfer"
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.krita_transfer_props
+
+        if not props.is_connected:
+            layout.label(text="Kritaサーバーに接続してください", icon='INFO')
+            return
+
+        if len(props.krita_layers) == 0:
+            layout.label(text="レイヤーがありません", icon='INFO')
+            return
+
+        # レイヤー一覧
+        box = layout.box()
+        box.label(text=f"Layers ({len(props.krita_layers)}):", icon='OUTLINER')
+
+        for i, layer in enumerate(props.krita_layers):
+            row = box.row(align=True)
+            
+            # インデント表示（グループレイヤーの階層構造）
+            indent = "  " * layer.depth
+            
+            # 表示/非表示ボタン
+            vis_icon = 'HIDE_OFF' if layer.visible else 'HIDE_ON'
+            vis_op = row.operator("krita.toggle_layer_visibility", text="", icon=vis_icon)
+            vis_op.layer_index = i
+            
+            # ロック状態アイコン
+            if layer.locked:
+                row.label(text="", icon='LOCKED')
+            
+            # レイヤータイプアイコン
+            type_icon = 'OUTLINER_OB_GROUP_INSTANCE' if layer.layer_type == 'grouplayer' else 'IMAGE_DATA'
+            row.label(text="", icon=type_icon)
+            
+            # レイヤー名（インデント付き）
+            row.label(text=f"{indent}{layer.layer_name}")
+            
+            # 不透明度表示
+            row.label(text=f"{layer.opacity}%")
+
+            # 詳細情報（折りたたみ可能）
+            if props.selected_layer_index == i:
+                info_box = box.box()
+                info_box.label(text="Layer Details:", icon='PROPERTIES')
+                
+                col = info_box.column(align=True)
+                col.label(text=f"ID: {layer.layer_id}")
+                col.label(text=f"Type: {layer.layer_type}")
+                col.label(text=f"Size: {layer.width} x {layer.height}")
+                col.label(text=f"Position: ({layer.x}, {layer.y})")
+                col.label(text=f"Blend: {layer.blend_mode}")
+                col.label(text=f"Depth: {layer.depth}")
+                
+                # 状態表示
+                status_row = col.row()
+                if layer.locked:
+                    status_row.label(text="🔒 Locked", icon='LOCKED')
+                if layer.pinned:
+                    status_row.label(text="📌 Pinned", icon='PINNED')
+                if layer.has_mask:
+                    status_row.label(text="🎭 Has Mask", icon='MOD_MASK')
+                
+                if layer.color_label > 0:
+                    col.label(text=f"Color Label: {layer.color_label}")
+                
+                # 不透明度スライダー
+                opacity_row = info_box.row()
+                opacity_row.label(text="Opacity:")
+                opacity_row.prop(layer, "opacity", text="", slider=True)
+                
+                # 不透明度変更ボタン
+                opacity_op = info_box.operator("krita.set_layer_opacity", text="Apply Opacity")
+                opacity_op.layer_index = i
+                opacity_op.opacity = layer.opacity
+            else:
+                # レイヤーをクリックして詳細表示
+                select_op = row.operator("krita.select_layer", text="", icon='DOWNARROW_HLT')
+                select_op.layer_index = i
+
+
+class KRITA_OT_select_layer(Operator):
+    """レイヤーを選択して詳細表示"""
+    bl_idname = "krita.select_layer"
+    bl_label = "Select Layer"
+    bl_options = {'REGISTER'}
+
+    layer_index: IntProperty()
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        if props.selected_layer_index == self.layer_index:
+            props.selected_layer_index = -1  # 既に選択されている場合は閉じる
+        else:
+            props.selected_layer_index = self.layer_index
+            
+        return {'FINISHED'}
+
+
 # 登録用のクラスリスト
 classes = [
+    KritaLayerItem,
     KritaTransferProperties,
     KRITA_OT_import_layers,
     KRITA_OT_export_layers,
     KRITA_OT_sync_layers,
+    KRITA_OT_connect_server,
+    KRITA_OT_disconnect_server,
+    KRITA_OT_refresh_layers,
+    KRITA_OT_toggle_layer_visibility,
+    KRITA_OT_set_layer_opacity,
+    KRITA_OT_select_layer,
     VIEW3D_PT_krita_transfer,
+    VIEW3D_PT_krita_layers,
 ]
 
 
