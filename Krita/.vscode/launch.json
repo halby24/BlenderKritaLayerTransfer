@@ -1,0 +1,71 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Krita: プラグインをデバッグ起動",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "console": "integratedTerminal",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}:${env:PYTHONPATH}"
+            },
+            "justMyCode": false
+        },
+        {
+            "name": "Krita: XMLRPCサーバー起動",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/BlenderKritaLayerTransfer/xmlrpc_server.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--host", "localhost",
+                "--port", "9001"
+            ],
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}:${env:PYTHONPATH}"
+            },
+            "justMyCode": true
+        },
+        {
+            "name": "Krita: テストクライアント実行",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/BlenderKritaLayerTransfer/test_krita_xmlrpc_client.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--host", "localhost",
+                "--port", "9001"
+            ],
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}:${env:PYTHONPATH}"
+            },
+            "justMyCode": true
+        }
+    ],
+    "compounds": [
+        {
+            "name": "Krita + XMLRPCサーバー",
+            "configurations": [
+                "Krita: XMLRPCサーバー起動"
+            ],
+            "preLaunchTask": "Kritaを起動",
+            "stopAll": true,
+            "presentation": {
+                "order": 1
+            }
+        },
+        {
+            "name": "XMLRPCサーバー + テストクライアント",
+            "configurations": [
+                "Krita: XMLRPCサーバー起動",
+                "Krita: テストクライアント実行"
+            ],
+            "preLaunchTask": "wait",
+            "stopAll": true,
+            "presentation": {
+                "order": 2
+            }
+        }
+    ]
+}

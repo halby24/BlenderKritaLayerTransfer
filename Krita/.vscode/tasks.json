@@ -1,0 +1,135 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "wait",
+            "type": "shell",
+            "command": "echo Waiting for server to start... && sleep 2",
+            "windows": {
+                "command": "echo Waiting for server to start... && timeout /t 2"
+            },
+            "presentation": {
+                "reveal": "silent",
+                "panel": "shared"
+            }
+        },
+        {
+            "label": "Kritaプラグインをインストール",
+            "type": "shell",
+            "command": "python",
+            "args": [
+                "-c",
+                "import shutil; import os; src='${workspaceFolder}/BlenderKritaLayerTransfer'; dst=os.path.expanduser('~/.local/share/krita/pykrita/BlenderKritaLayerTransfer'); shutil.copytree(src, dst, dirs_exist_ok=True); print(f'Installed to {dst}')"
+            ],
+            "windows": {
+                "command": "python",
+                "args": [
+                    "-c",
+                    "import shutil; import os; src='${workspaceFolder}/BlenderKritaLayerTransfer'; dst=os.path.expandvars('%APPDATA%/krita/pykrita/BlenderKritaLayerTransfer'); shutil.copytree(src, dst, dirs_exist_ok=True); print(f'Installed to {dst}')"
+                ]
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Kritaプラグインフォルダを開く",
+            "type": "shell",
+            "command": "xdg-open",
+            "args": [
+                "~/.local/share/krita/pykrita/"
+            ],
+            "windows": {
+                "command": "explorer",
+                "args": [
+                    "%APPDATA%\\krita\\pykrita"
+                ]
+            },
+            "osx": {
+                "command": "open",
+                "args": [
+                    "~/Library/Application Support/krita/pykrita/"
+                ]
+            },
+            "presentation": {
+                "reveal": "never",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Kritaログを表示",
+            "type": "shell",
+            "command": "tail",
+            "args": [
+                "-f",
+                "~/.local/share/krita/krita.log"
+            ],
+            "windows": {
+                "command": "powershell",
+                "args": [
+                    "-Command",
+                    "Get-Content -Path \"$env:APPDATA\\krita\\krita.log\" -Wait"
+                ]
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Kritaを起動",
+            "type": "process",
+            "command": "C:\\Program Files\\Krita (x64)\\bin\\krita.exe",
+            "options": {
+                "cwd": "C:\\Program Files\\Krita (x64)\\bin"
+            },
+            "problemMatcher": [],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "isBackground": true
+        },
+        {
+            "label": "Kritaをデバッグモードで起動",
+            "type": "shell",
+            "command": "krita",
+            "args": [
+                "--debug",
+                "--log-level",
+                "debug"
+            ],
+            "windows": {
+                "command": "C:/Program Files/Krita (x64)/bin/krita.exe",
+                "args": [
+                    "--debug",
+                    "--log-level",
+                    "debug"
+                ]
+            },
+            "osx": {
+                "command": "open",
+                "args": [
+                    "-a",
+                    "Krita",
+                    "--args",
+                    "--debug",
+                    "--log-level",
+                    "debug"
+                ]
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "new",
+                "close": false
+            },
+            "problemMatcher": [],
+            "isBackground": true
+        }
+    ]
+}
