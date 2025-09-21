@@ -10,6 +10,9 @@ from typing import Any, List, Dict, Optional
 import base64
 import json
 
+# ローカルモジュールをインポート
+from .krita_layer_manager import KritaLayerManager
+
 # ログ設定
 logging.basicConfig(
     level=logging.INFO,
@@ -41,6 +44,7 @@ class KritaXMLRPCServerThread(QThread):
         self.port = port
         self.server = None
         self._running = False
+        self.layer_manager = KritaLayerManager()
         
     def run(self):
         """サーバーを起動"""
@@ -94,9 +98,24 @@ class KritaXMLRPCServerThread(QThread):
         self.server.register_function(self.echo, 'echo')
         self.server.register_function(self.get_server_info, 'get_server_info')
         
-        # Kritaメソッドは後で実装
+        # レイヤー操作メソッド
         self.server.register_function(self.get_layers, 'get_layers')
         self.server.register_function(self.get_layer_info, 'get_layer_info')
+        self.server.register_function(self.set_layer_visible, 'set_layer_visible')
+        self.server.register_function(self.set_layer_opacity, 'set_layer_opacity')
+        self.server.register_function(self.create_layer, 'create_layer')
+        self.server.register_function(self.delete_layer, 'delete_layer')
+        self.server.register_function(self.rename_layer, 'rename_layer')
+        self.server.register_function(self.move_layer, 'move_layer')
+        
+        # 画像転送メソッド
+        self.server.register_function(self.get_layer_image, 'get_layer_image')
+        self.server.register_function(self.set_layer_image, 'set_layer_image')
+        
+        # ドキュメント操作メソッド
+        self.server.register_function(self.get_document_info, 'get_document_info')
+        self.server.register_function(self.save_document, 'save_document')
+        self.server.register_function(self.export_document, 'export_document')
         
     def ping(self) -> str:
         return "pong"
@@ -113,26 +132,60 @@ class KritaXMLRPCServerThread(QThread):
             'version': '1.0.0'
         }
         
+    # レイヤー操作メソッド（KritaLayerManagerに委譲）
     def get_layers(self) -> List[Dict[str, Any]]:
-        """ダミーレイヤー情報"""
-        return [
-            {"id": "layer_1", "name": "Background", "visible": True, "opacity": 100},
-            {"id": "layer_2", "name": "Layer 1", "visible": True, "opacity": 75},
-        ]
+        """全レイヤーのリストを取得"""
+        return self.layer_manager.get_layers()
         
     def get_layer_info(self, layer_id: str) -> Dict[str, Any]:
-        """ダミーレイヤー情報"""
-        return {
-            "id": layer_id,
-            "name": "Layer Name",
-            "visible": True,
-            "opacity": 100,
-            "blend_mode": "normal",
-            "width": 1920,
-            "height": 1080,
-            "x": 0,
-            "y": 0
-        }
+        """特定レイヤーの詳細情報を取得"""
+        return self.layer_manager.get_layer_info(layer_id)
+    
+    def set_layer_visible(self, layer_id: str, visible: bool) -> bool:
+        """レイヤーの表示/非表示を設定"""
+        return self.layer_manager.set_layer_visible(layer_id, visible)
+    
+    def set_layer_opacity(self, layer_id: str, opacity: int) -> bool:
+        """レイヤーの不透明度を設定"""
+        return self.layer_manager.set_layer_opacity(layer_id, opacity)
+    
+    def create_layer(self, name: str, layer_type: str = "paintlayer") -> str:
+        """新しいレイヤーを作成"""
+        return self.layer_manager.create_layer(name, layer_type)
+    
+    def delete_layer(self, layer_id: str) -> bool:
+        """レイヤーを削除"""
+        return self.layer_manager.delete_layer(layer_id)
+    
+    def rename_layer(self, layer_id: str, new_name: str) -> bool:
+        """レイヤーの名前を変更"""
+        return self.layer_manager.rename_layer(layer_id, new_name)
+    
+    def move_layer(self, layer_id: str, target_index: int) -> bool:
+        """レイヤーの順序を変更"""
+        return self.layer_manager.move_layer(layer_id, target_index)
+    
+    # 画像転送メソッド
+    def get_layer_image(self, layer_id: str) -> str:
+        """レイヤーの画像データをbase64で取得"""
+        return self.layer_manager.get_layer_image(layer_id)
+    
+    def set_layer_image(self, layer_id: str, image_data: str) -> bool:
+        """レイヤーに画像データを設定"""
+        return self.layer_manager.set_layer_image(layer_id, image_data)
+    
+    # ドキュメント操作メソッド
+    def get_document_info(self) -> Dict[str, Any]:
+        """現在のドキュメント情報を取得"""
+        return self.layer_manager.get_document_info()
+    
+    def save_document(self, file_path: Optional[str] = None) -> bool:
+        """ドキュメントを保存"""
+        return self.layer_manager.save_document(file_path)
+    
+    def export_document(self, file_path: str, format_type: str = "png") -> bool:
+        """ドキュメントをエクスポート"""
+        return self.layer_manager.export_document(file_path, format_type)
 
 
 class MyExtension(Extension):

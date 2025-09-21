@@ -3,11 +3,22 @@
 
 from xmlrpc.server import SimpleXMLRPCServer
 from xmlrpc.server import SimpleXMLRPCRequestHandler
+from xmlrpc.server import Fault
 import logging
 import sys
 from typing import Any, List, Dict, Optional
 import base64
 import json
+
+# Kritaモジュールをインポート（スタンドアロンサーバー用）
+try:
+    from krita import *
+    from krita_layer_manager import KritaLayerManager
+    KRITA_AVAILABLE = True
+except ImportError:
+    # Krita環境外で実行された場合
+    KRITA_AVAILABLE = False
+    KritaLayerManager = None
 
 # ログ設定
 logging.basicConfig(
@@ -15,6 +26,40 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+# エラーコード定数
+class ErrorCodes:
+    KRITA_NOT_AVAILABLE = 1001
+    KRITA_NO_DOCUMENT = 1002
+    KRITA_LAYER_ERROR = 1003
+    KRITA_GENERAL_ERROR = 1000
+
+
+class KritaNotAvailableError(Fault):
+    """Kritaが利用できない場合のエラー"""
+    def __init__(self, message: str = "Krita is not available"):
+        super().__init__(ErrorCodes.KRITA_NOT_AVAILABLE, message)
+
+
+class KritaDocumentError(Fault):
+    """Kritaドキュメント関連のエラー"""
+    def __init__(self, message: str = "No active document in Krita"):
+        super().__init__(ErrorCodes.KRITA_NO_DOCUMENT, message)
+
+
+class KritaLayerError(Fault):
+    """Kritaレイヤー関連のエラー"""
+    def __init__(self, message: str, layer_id: str = None):
+        if layer_id:
+            message = f"{message} (Layer ID: {layer_id})"
+        super().__init__(ErrorCodes.KRITA_LAYER_ERROR, message)
+
+
+class KritaServerError(Fault):
+    """Kritaサーバー関連の一般的なエラー"""
+    def __init__(self, message: str):
+        super().__init__(ErrorCodes.KRITA_GENERAL_ERROR, message)
 
 
 class RequestHandler(SimpleXMLRPCRequestHandler):
@@ -40,6 +85,13 @@ class KritaXMLRPCServer:
         self.host = host
         self.port = port
         self.server = None
+        
+        # KritaLayerManagerを初期化（利用可能な場合のみ）
+        if KRITA_AVAILABLE:
+            self.layer_manager = KritaLayerManager()
+        else:
+            self.layer_manager = None
+            logger.warning("Krita not available - using dummy data")
         
     def start(self):
         """サーバーを起動"""
@@ -132,33 +184,58 @@ class KritaXMLRPCServer:
     def get_layers(self) -> List[Dict[str, Any]]:
         """全レイヤーのリストを取得"""
         logger.info("get_layers called")
-        # TODO: Kritaから実際のレイヤー情報を取得
-        return [
-            {"id": "layer_1", "name": "Background", "visible": True, "opacity": 100},
-            {"id": "layer_2", "name": "Layer 1", "visible": True, "opacity": 75},
-        ]
+        
+        if not self.layer_manager:
+            raise KritaNotAvailableError("Krita layer manager is not available")
+        
+        try:
+            layers = self.layer_manager.get_layers()
+            logger.info(f"Retrieved {len(layers)} layers from Krita")
+            
+            # デバッグ用ログ
+            logger.debug(f"Layers data type: {type(layers)}")
+            for i, layer in enumerate(layers):
+                logger.debug(f"Layer {i} type: {type(layer)}")
+                logger.debug(f"Layer {i} data: {layer}")
+            
+            return layers
+        except Exception as e:
+            logger.error(f"Failed to get layers from Krita: {e}")
+            raise KritaServerError(f"Failed to retrieve layers: {str(e)}")
     
     def get_layer_info(self, layer_id: str) -> Dict[str, Any]:
         """特定レイヤーの詳細情報を取得"""
         logger.info(f"get_layer_info called for: {layer_id}")
-        # TODO: Kritaから実際のレイヤー情報を取得
-        return {
-            "id": layer_id,
-            "name": "Layer Name",
-            "visible": True,
-            "opacity": 100,
-            "blend_mode": "normal",
-            "width": 1920,
-            "height": 1080,
-            "x": 0,
-            "y": 0
-        }
+        
+        if not self.layer_manager:
+            raise KritaNotAvailableError("Krita layer manager is not available")
+        
+        try:
+            layer_info = self.layer_manager.get_layer_info(layer_id)
+            if not layer_info:
+                raise KritaLayerError("Layer not found", layer_id)
+            logger.info(f"Retrieved layer info for: {layer_id}")
+            return layer_info
+        except Exception as e:
+            logger.error(f"Failed to get layer info for {layer_id}: {e}")
+            raise KritaLayerError(f"Failed to get layer info: {str(e)}", layer_id)
     
     def set_layer_visible(self, layer_id: str, visible: bool) -> bool:
         """レイヤーの表示/非表示を設定"""
         logger.info(f"set_layer_visible: {layer_id} -> {visible}")
-        # TODO: Kritaでレイヤーの表示状態を変更
-        return True
+        
+        if not self.layer_manager:
+            raise KritaNotAvailableError("Krita layer manager is not available")
+        
+        try:
+            success = self.layer_manager.set_layer_visible(layer_id, visible)
+            if not success:
+                raise KritaLayerError("Failed to set layer visibility", layer_id)
+            logger.info(f"Layer visibility set: {layer_id} -> {visible}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to set layer visibility {layer_id}: {e}")
+            raise KritaLayerError(f"Failed to set layer visibility: {str(e)}", layer_id)
     
     def set_layer_opacity(self, layer_id: str, opacity: int) -> bool:
         """レイヤーの不透明度を設定（0-100）"""
@@ -236,16 +313,19 @@ class KritaXMLRPCServer:
     def get_document_info(self) -> Dict[str, Any]:
         """現在のドキュメント情報を取得"""
         logger.info("get_document_info called")
-        # TODO: Kritaから実際のドキュメント情報を取得
-        return {
-            "name": "Untitled",
-            "width": 1920,
-            "height": 1080,
-            "resolution": 300,
-            "color_model": "RGBA",
-            "color_depth": "U8",
-            "layer_count": 2
-        }
+        
+        if not self.layer_manager:
+            raise KritaNotAvailableError("Krita layer manager is not available")
+        
+        try:
+            doc_info = self.layer_manager.get_document_info()
+            if not doc_info:
+                raise KritaDocumentError("No active document available")
+            logger.info("Retrieved document info from Krita")
+            return doc_info
+        except Exception as e:
+            logger.error(f"Failed to get document info: {e}")
+            raise KritaDocumentError(f"Failed to get document info: {str(e)}")
     
     def save_document(self, file_path: Optional[str] = None) -> bool:
         """ドキュメントを保存"""
