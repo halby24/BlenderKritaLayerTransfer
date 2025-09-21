@@ -124,7 +124,12 @@ class KritaConnectionManager:
         """接続状態を確認"""
         if not self._connected or not self._client:
             return False
-        return self._client.is_connected()
+        try:
+            return self._client.is_connected()
+        except Exception as e:
+            print(f"Connection check failed: {e}")
+            self._connected = False
+            return False
     
     def get_client(self) -> KritaXMLRPCClient:
         """クライアントインスタンスを取得"""
@@ -364,9 +369,9 @@ class KRITA_OT_disconnect_server(Operator):
 
 
 class KRITA_OT_refresh_layers(Operator):
-    """Kritaレイヤー情報を更新"""
+    """Kritaからレイヤー情報を読み込み・更新"""
     bl_idname = "krita.refresh_layers"
-    bl_label = "Refresh Layers"
+    bl_label = "Load Layers from Krita"
     bl_options = {'REGISTER'}
 
     def execute(self, context):
@@ -494,11 +499,8 @@ class VIEW3D_PT_krita_transfer(Panel):
         row.prop(props, "xmlrpc_port", text="Port")
         
         row = box.row(align=True)
-        # 実際の接続状態をチェック
-        actual_connected = _connection_manager.is_connected()
-        props.is_connected = actual_connected  # プロパティも同期
-        
-        if actual_connected:
+        # シンプルにプロパティベースで接続状態を表示
+        if props.is_connected:
             row.operator("krita.disconnect_server", text="Disconnect", icon='UNLINKED')
             row.operator("krita.refresh_layers", text="", icon='FILE_REFRESH')
         else:
@@ -506,7 +508,7 @@ class VIEW3D_PT_krita_transfer(Panel):
 
         # 接続状態表示
         status_row = box.row()
-        if actual_connected:
+        if props.is_connected:
             status_row.label(text="✓ Connected", icon='CHECKMARK')
         else:
             status_row.label(text="✗ Disconnected", icon='X')
@@ -515,7 +517,18 @@ class VIEW3D_PT_krita_transfer(Panel):
 
         # 操作ボタン
         col = layout.column(align=True)
-        col.label(text="Operations:")
+        col.label(text="Layer Operations:")
+        
+        # Kritaからレイヤー読み込み
+        if props.is_connected:
+            col.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
+        else:
+            load_row = col.row()
+            load_row.enabled = False
+            load_row.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
+        
+        col.separator()
+        col.label(text="Transfer Operations:")
         col.operator("krita.import_layers", icon='IMPORT')
         col.operator("krita.export_layers", icon='EXPORT')
         col.separator()
@@ -551,8 +564,13 @@ class VIEW3D_PT_krita_layers(Panel):
         for i, layer in enumerate(props.krita_layers):
             row = box.row(align=True)
             
-            # インデント表示（グループレイヤーの階層構造）
-            indent = "  " * layer.depth
+            # 選択状態の背景色
+            if props.selected_layer_index == i:
+                row.alert = True
+            
+            # レイヤー選択ボタン
+            select_op = row.operator("krita.select_layer", text="", icon='RADIOBUT_ON' if props.selected_layer_index == i else 'RADIOBUT_OFF')
+            select_op.layer_index = i
             
             # 表示/非表示ボタン
             vis_icon = 'HIDE_OFF' if layer.visible else 'HIDE_ON'
@@ -568,53 +586,33 @@ class VIEW3D_PT_krita_layers(Panel):
             row.label(text="", icon=type_icon)
             
             # レイヤー名（インデント付き）
+            indent = "  " * layer.depth
             row.label(text=f"{indent}{layer.layer_name}")
             
             # 不透明度表示
             row.label(text=f"{layer.opacity}%")
-
-            # 詳細情報（折りたたみ可能）
-            if props.selected_layer_index == i:
-                info_box = box.box()
-                info_box.label(text="Layer Details:", icon='PROPERTIES')
-                
-                col = info_box.column(align=True)
-                col.label(text=f"ID: {layer.layer_id}")
-                col.label(text=f"Type: {layer.layer_type}")
-                col.label(text=f"Size: {layer.width} x {layer.height}")
-                col.label(text=f"Position: ({layer.x}, {layer.y})")
-                col.label(text=f"Blend: {layer.blend_mode}")
-                col.label(text=f"Depth: {layer.depth}")
-                
-                # 状態表示
-                status_row = col.row()
-                if layer.locked:
-                    status_row.label(text="🔒 Locked", icon='LOCKED')
-                if layer.pinned:
-                    status_row.label(text="📌 Pinned", icon='PINNED')
-                if layer.has_mask:
-                    status_row.label(text="🎭 Has Mask", icon='MOD_MASK')
-                
-                if layer.color_label > 0:
-                    col.label(text=f"Color Label: {layer.color_label}")
-                
-                # 不透明度スライダー
-                opacity_row = info_box.row()
-                opacity_row.label(text="Opacity:")
-                opacity_row.prop(layer, "opacity", text="", slider=True)
-                
-                # 不透明度変更ボタン
-                opacity_op = info_box.operator("krita.set_layer_opacity", text="Apply Opacity")
-                opacity_op.layer_index = i
-                opacity_op.opacity = layer.opacity
-            else:
-                # レイヤーをクリックして詳細表示
-                select_op = row.operator("krita.select_layer", text="", icon='DOWNARROW_HLT')
-                select_op.layer_index = i
+        
+        # 選択されたレイヤーの情報表示
+        if props.selected_layer_index >= 0 and props.selected_layer_index < len(props.krita_layers):
+            selected_layer = props.krita_layers[props.selected_layer_index]
+            
+            # 選択されたレイヤーの情報ボックス
+            info_box = layout.box()
+            info_box.label(text="Selected Layer:", icon='OBJECT_DATA')
+            
+            info_row = info_box.row()
+            info_row.label(text=f"Name: {selected_layer.layer_name}")
+            
+            detail_row = info_box.row(align=True)
+            detail_row.label(text=f"Size: {selected_layer.width}x{selected_layer.height}")
+            detail_row.label(text=f"Type: {selected_layer.layer_type}")
+            
+            if selected_layer.locked:
+                info_box.label(text="🔒 This layer is locked", icon='LOCKED')
 
 
 class KRITA_OT_select_layer(Operator):
-    """レイヤーを選択して詳細表示"""
+    """レイヤーを選択"""
     bl_idname = "krita.select_layer"
     bl_label = "Select Layer"
     bl_options = {'REGISTER'}
@@ -625,9 +623,16 @@ class KRITA_OT_select_layer(Operator):
         props = context.scene.krita_transfer_props
         
         if props.selected_layer_index == self.layer_index:
-            props.selected_layer_index = -1  # 既に選択されている場合は閉じる
+            props.selected_layer_index = -1  # 既に選択されている場合は選択解除
         else:
             props.selected_layer_index = self.layer_index
+            
+        # 選択されたレイヤー情報をログ出力
+        if props.selected_layer_index >= 0 and props.selected_layer_index < len(props.krita_layers):
+            selected_layer = props.krita_layers[props.selected_layer_index]
+            self.report({'INFO'}, f"レイヤー '{selected_layer.layer_name}' を選択しました")
+        else:
+            self.report({'INFO'}, "レイヤーの選択を解除しました")
             
         return {'FINISHED'}
 
