@@ -33,7 +33,8 @@ class KritaLayerManager:
     def _collect_layers(self, node, layers, depth=0):
         """ノードを再帰的に収集してレイヤー情報を作成"""
         children = node.childNodes()
-        for child in children:
+        # Kritaのレイヤーは上から下の順序で表示されるため、逆順で処理
+        for child in reversed(children):
             if child.type() in ['paintlayer', 'grouplayer', 'filelayer', 'vectorlayer']:
                 bounds = child.bounds()
                 layer_info = {
