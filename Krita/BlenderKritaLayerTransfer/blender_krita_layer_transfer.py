@@ -44,7 +44,12 @@ class KritaXMLRPCServerThread(QThread):
         self.port = port
         self.server = None
         self._running = False
-        self.layer_manager = KritaLayerManager()
+        # KritaLayerManagerにログコールバックを渡す
+        self.layer_manager = KritaLayerManager(log_callback=self._emit_log)
+        
+    def _emit_log(self, message):
+        """ログメッセージをシグナルで送信"""
+        self.log_message.emit(message)
         
     def run(self):
         """サーバーを起動"""

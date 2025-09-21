@@ -12,8 +12,15 @@ logger = logging.getLogger(__name__)
 class KritaLayerManager:
     """Kritaのレイヤー操作を管理するクラス"""
 
-    def __init__(self):
+    def __init__(self, log_callback=None):
         self.krita_instance = Krita.instance()
+        self.log_callback = log_callback
+
+    def _log(self, message):
+        """ログメッセージを出力"""
+        if self.log_callback:
+            self.log_callback(message)
+        logger.info(message)
 
     def get_active_document(self):
         """アクティブなドキュメントを取得"""
@@ -21,20 +28,31 @@ class KritaLayerManager:
 
     def get_layers(self) -> List[Dict[str, Any]]:
         """全レイヤーのリストを取得"""
+        self._log("get_layers called")
         doc = self.get_active_document()
         if not doc:
+            self._log("No active document found")
             return []
 
         layers = []
         root_node = doc.rootNode()
+        self._log(f"Root node found: {root_node.name() if root_node else 'None'}")
         self._collect_layers(root_node, layers)
+        self._log(f"Collected {len(layers)} paint layers")
+        for layer in layers:
+            self._log(f"  - {layer['name']} (ID: {layer['id']})")
         return layers
 
     def _collect_layers(self, node, layers, depth=0, parent_path=""):
         """ノードを再帰的に収集してレイヤー情報を作成"""
         children = node.childNodes()
+        self._log(f"  Checking node: {node.name()}, has {len(children)} children")
+        
         for child in children:
-            if child.type() == 'paintlayer':  # ペイントレイヤーのみ
+            child_type = child.type()
+            self._log(f"    Found child: {child.name()} (type: {child_type})")
+            
+            if child_type == 'paintlayer':  # ペイントレイヤーのみ
                 bounds = child.bounds()
                 # パス作成（グループレイヤーとの区切りはスラッシュ）
                 layer_name = parent_path + ("/" if parent_path else "") + child.name()
@@ -55,11 +73,12 @@ class KritaLayerManager:
                     'pinned': child.pinToTimeline() if hasattr(child, 'pinToTimeline') else False
                 }
                 layers.append(layer_info)
-            elif child.type() == 'grouplayer':
+                self._log(f"    Added paint layer: {layer_name} (ID: {child.uniqueId()})")
+            elif child_type == 'grouplayer':
                 # グループレイヤーの場合は子レイヤーを再帰的に収集
                 group_path = parent_path + ("/" if parent_path else "") + child.name()
+                self._log(f"    Entering group: {child.name()}")
                 self._collect_layers(child, layers, depth + 1, group_path)
-        # children.reverse()  # Kritaのレイヤー順序に合わせる
 
     def get_layer_by_id(self, layer_id: str):
         """IDでレイヤーを取得"""
@@ -191,27 +210,38 @@ class KritaLayerManager:
 
     def get_layer_image(self, layer_id: str) -> str:
         """レイヤーの画像データをbase64で取得"""
+        self._log(f"get_layer_image called with layer_id: {layer_id}")
+
         layer = self.get_layer_by_id(layer_id)
         if not layer:
-            return ""
+            error_msg = f"Layer not found for ID: {layer_id}"
+            self._log(f"ERROR: {error_msg}")
+            raise ValueError(f"Layer not found: {layer_id}")
 
         try:
             # レイヤーのピクセルデータを取得
             bounds = layer.bounds()
+            self._log(f"Layer bounds for {layer_id}: x={bounds.x()}, y={bounds.y()}, w={bounds.width()}, h={bounds.height()}")
+
             if bounds.isEmpty():
-                return ""
+                error_msg = f"Layer has empty bounds: {layer_id}"
+                self._log(f"ERROR: {error_msg}")
+                raise ValueError(f"Layer has no bounds: {layer_id}")
 
             pixel_data = layer.pixelData(bounds.x(), bounds.y(), bounds.width(), bounds.height())
             if not pixel_data:
-                return ""
+                error_msg = f"Failed to get pixel data from layer: {layer_id}"
+                self._log(f"ERROR: {error_msg}")
+                raise ValueError(f"Failed to get pixel data from layer: {layer_id}")
 
             # base64エンコード
             encoded_data = base64.b64encode(pixel_data).decode('utf-8')
+            self._log(f"Successfully encoded layer image for {layer_id}, size: {len(encoded_data)} bytes")
             return encoded_data
 
         except Exception as e:
-            logger.error(f"Failed to get layer image: {e}")
-            return ""
+            self._log(f"ERROR: Failed to get layer image for {layer_id}: {e}")
+            raise
 
     def set_layer_image(self, layer_id: str, image_data: str) -> bool:
         """レイヤーに画像データを設定（base64）"""

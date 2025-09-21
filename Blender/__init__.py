@@ -408,10 +408,6 @@ class KRITA_OT_toggle_layer_visibility(Operator):
         
         layer_item = props.krita_layers[self.layer_index]
         
-        # ロックされたレイヤーの操作を制限
-        if layer_item.locked:
-            self.report({'WARNING'}, f"レイヤー '{layer_item.layer_name}' はロックされています")
-            return {'CANCELLED'}
         
         try:
             client = _connection_manager.get_client()
@@ -452,10 +448,6 @@ class KRITA_OT_set_layer_opacity(Operator):
         
         layer_item = props.krita_layers[self.layer_index]
         
-        # ロックされたレイヤーの操作を制限
-        if layer_item.locked:
-            self.report({'WARNING'}, f"レイヤー '{layer_item.layer_name}' はロックされています")
-            return {'CANCELLED'}
         
         try:
             client = _connection_manager.get_client()
@@ -577,9 +569,6 @@ class VIEW3D_PT_krita_layers(Panel):
             vis_op = row.operator("krita.toggle_layer_visibility", text="", icon=vis_icon)
             vis_op.layer_index = i
             
-            # ロック状態アイコン
-            if layer.locked:
-                row.label(text="", icon='LOCKED')
             
             # レイヤータイプアイコン
             type_icon = 'OUTLINER_OB_GROUP_INSTANCE' if layer.layer_type == 'grouplayer' else 'IMAGE_DATA'
@@ -603,12 +592,119 @@ class VIEW3D_PT_krita_layers(Panel):
             info_row = info_box.row()
             info_row.label(text=f"Name: {selected_layer.layer_name}")
             
+            id_row = info_box.row()
+            id_row.label(text=f"ID: {selected_layer.layer_id}")
+            
             detail_row = info_box.row(align=True)
             detail_row.label(text=f"Size: {selected_layer.width}x{selected_layer.height}")
             detail_row.label(text=f"Type: {selected_layer.layer_type}")
             
-            if selected_layer.locked:
-                info_box.label(text="🔒 This layer is locked", icon='LOCKED')
+            
+            # アクションボタン
+            action_row = info_box.row(align=True)
+            action_row.operator("krita.layer_to_image", text="Convert to Blender Image", icon='IMAGE_DATA')
+            
+            # 不透明度コントロール
+            opacity_row = info_box.row(align=True)
+            opacity_row.label(text="Opacity:")
+            opacity_row.prop(selected_layer, "opacity", text="", slider=True)
+            opacity_op = opacity_row.operator("krita.set_layer_opacity", text="Apply")
+            opacity_op.layer_index = props.selected_layer_index
+            opacity_op.opacity = selected_layer.opacity
+
+
+class KRITA_OT_layer_to_image(Operator):
+    """選択したKritaレイヤーをBlender Imageに変換"""
+    bl_idname = "krita.layer_to_image"
+    bl_label = "Convert Layer to Image"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        # レイヤーが選択されているか確認
+        if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
+            self.report({'ERROR'}, "レイヤーが選択されていません")
+            return {'CANCELLED'}
+        
+        selected_layer = props.krita_layers[props.selected_layer_index]
+        
+        try:
+            # Kritaからレイヤー画像を取得（既にデコード済みのバイトデータ）
+            client = _connection_manager.get_client()
+            image_data = client.get_layer_image(selected_layer.layer_id)
+            
+            if not image_data:
+                self.report({'ERROR'}, "レイヤー画像の取得に失敗しました")
+                return {'CANCELLED'}
+            
+            # 画像名はレイヤーIDを使用
+            image_name = selected_layer.layer_id
+            
+            # 既存の同名画像があれば削除（上書き）
+            if image_name in bpy.data.images:
+                old_image = bpy.data.images[image_name]
+                bpy.data.images.remove(old_image)
+            
+            # 新しい画像を作成
+            # サイズは実際のレイヤーサイズを使用
+            width = max(selected_layer.width, 1)
+            height = max(selected_layer.height, 1)
+            
+            # 新しい画像を作成
+            image = bpy.data.images.new(
+                name=image_name,
+                width=width,
+                height=height,
+                alpha=True,
+                float_buffer=False
+            )
+            
+            # ピクセルデータを設定
+            # KritaのRGBAデータをBlenderの形式に変換
+            # 注意: この部分は実際のデータ形式に応じて調整が必要
+            pixels = list(image_data)
+            
+            # Blenderは0.0-1.0の範囲で期待するため、正規化が必要な場合
+            # pixels = [p / 255.0 for p in pixels]
+            
+            # データサイズの確認
+            expected_size = width * height * 4  # RGBA
+            if len(pixels) < expected_size:
+                # データが不足している場合はパディング
+                pixels.extend([0] * (expected_size - len(pixels)))
+            elif len(pixels) > expected_size:
+                # データが多すぎる場合はトリミング
+                pixels = pixels[:expected_size]
+            
+            # 正規化（バイトデータの場合）
+            pixels = [p / 255.0 for p in pixels]
+            
+            # Blenderの画像にピクセルデータを設定
+            image.pixels = pixels
+            image.pack()  # 画像をBlendファイルに埋め込み
+            
+            self.report({'INFO'}, f"レイヤー '{selected_layer.layer_name}' をBlender Imageに変換しました (ID: {image_name})")
+            
+            # Image Editorで表示（オプション）
+            for area in context.screen.areas:
+                if area.type == 'IMAGE_EDITOR':
+                    area.spaces.active.image = image
+                    break
+                    
+            return {'FINISHED'}
+            
+        except KritaServerError as e:
+            error_msg = f"Kritaサーバーエラー: {str(e)}"
+            if hasattr(e, 'error_code') and e.error_code:
+                error_msg += f" (コード: {e.error_code})"
+            self.report({'ERROR'}, error_msg)
+        except Exception as e:
+            self.report({'ERROR'}, f"画像変換エラー: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            
+        return {'CANCELLED'}
 
 
 class KRITA_OT_select_layer(Operator):
@@ -649,6 +745,7 @@ classes = [
     KRITA_OT_refresh_layers,
     KRITA_OT_toggle_layer_visibility,
     KRITA_OT_set_layer_opacity,
+    KRITA_OT_layer_to_image,
     KRITA_OT_select_layer,
     VIEW3D_PT_krita_transfer,
     VIEW3D_PT_krita_layers,
