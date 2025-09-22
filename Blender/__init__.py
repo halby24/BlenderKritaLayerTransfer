@@ -189,6 +189,15 @@ class KritaConnectionManager:
 _connection_manager = KritaConnectionManager()
 
 
+def get_debug_mode(context) -> bool:
+    """デバッグモードの状態を取得するヘルパー関数"""
+    try:
+        preferences = context.preferences.addons[__name__].preferences
+        return preferences.debug_mode if preferences else False
+    except:
+        return False
+
+
 
 
 class KRITA_OT_import_layers(Operator):

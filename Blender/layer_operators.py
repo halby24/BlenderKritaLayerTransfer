@@ -25,6 +25,13 @@ def get_connection_manager():
     return _connection_manager
 
 
+def get_debug_mode(context) -> bool:
+    """デバッグモードの状態を取得するヘルパー関数"""
+    # __init__.pyからヘルパー関数をインポート
+    from . import get_debug_mode as _get_debug_mode
+    return _get_debug_mode(context)
+
+
 def update_layer_data(props):
     """
     Kritaからレイヤー情報を取得してプロパティを更新
@@ -274,7 +281,11 @@ class KRITA_OT_layer_to_image(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
+        import time
+        start_time = time.time()
+        
         props = context.scene.krita_transfer_props
+        debug_mode = get_debug_mode(context)
         
         # レイヤーが選択されているか確認
         if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
@@ -285,8 +296,12 @@ class KRITA_OT_layer_to_image(Operator):
         
         try:
             # Kritaからレイヤー画像を取得（既にデコード済みのバイトデータ）
+            fetch_start = time.time()
             client = get_connection_manager().get_client()
             image_data = client.get_layer_image(selected_layer.layer_id)
+            fetch_time = time.time() - fetch_start
+            if debug_mode:
+                self.report({'INFO'}, f"画像データ取得: {fetch_time:.3f}秒")
             
             if not image_data:
                 self.report({'ERROR'}, "レイヤー画像の取得に失敗しました")
@@ -296,9 +311,13 @@ class KRITA_OT_layer_to_image(Operator):
             image_name = selected_layer.layer_id
             
             # 既存の同名画像があれば削除（上書き）
+            cleanup_start = time.time()
             if image_name in bpy.data.images:
                 old_image = bpy.data.images[image_name]
                 bpy.data.images.remove(old_image)
+            cleanup_time = time.time() - cleanup_start
+            if debug_mode and cleanup_time > 0.001:
+                self.report({'INFO'}, f"既存画像クリーンアップ: {cleanup_time:.3f}秒")
             
             # 新しい画像を作成
             # サイズは実際のレイヤーサイズを使用
@@ -306,6 +325,7 @@ class KRITA_OT_layer_to_image(Operator):
             height = max(selected_layer.height, 1)
             
             # 新しい画像を作成
+            create_start = time.time()
             image = bpy.data.images.new(
                 name=image_name,
                 width=width,
@@ -313,14 +333,15 @@ class KRITA_OT_layer_to_image(Operator):
                 alpha=True,
                 float_buffer=False
             )
+            create_time = time.time() - create_start
+            if debug_mode:
+                self.report({'INFO'}, f"Blender画像作成: {create_time:.3f}秒 ({width}x{height})")
             
             # ピクセルデータを設定
             # KritaのRGBAデータをBlenderの形式に変換
             # 注意: この部分は実際のデータ形式に応じて調整が必要
+            convert_start = time.time()
             pixels = list(image_data)
-            
-            # Blenderは0.0-1.0の範囲で期待するため、正規化が必要な場合
-            # pixels = [p / 255.0 for p in pixels]
             
             # データサイズの確認
             expected_size = width * height * 4  # RGBA
@@ -333,10 +354,21 @@ class KRITA_OT_layer_to_image(Operator):
             
             # 正規化（バイトデータの場合）
             pixels = [p / 255.0 for p in pixels]
+            convert_time = time.time() - convert_start
+            if debug_mode:
+                self.report({'INFO'}, f"ピクセルデータ変換: {convert_time:.3f}秒 ({len(pixels)/4:.0f}ピクセル)")
             
             # Blenderの画像にピクセルデータを設定
+            assign_start = time.time()
             image.pixels = pixels
             image.pack()  # 画像をBlendファイルに埋め込み
+            assign_time = time.time() - assign_start
+            if debug_mode:
+                self.report({'INFO'}, f"ピクセル割り当て&パック: {assign_time:.3f}秒")
+            
+            total_time = time.time() - start_time
+            if debug_mode:
+                self.report({'INFO'}, f"[完了] 総処理時間: {total_time:.3f}秒")
             
             self.report({'INFO'}, f"レイヤー '{selected_layer.layer_name}' をBlender Imageに変換しました (ID: {image_name})")
             

@@ -211,7 +211,7 @@ class KritaLayerManager:
     def get_layer_image(self, layer_id: str) -> str:
         """レイヤーの画像データをbase64で取得"""
         self._log(f"get_layer_image called with layer_id: {layer_id}")
-
+        
         layer = self.get_layer_by_id(layer_id)
         if not layer:
             error_msg = f"Layer not found for ID: {layer_id}"
@@ -222,7 +222,7 @@ class KritaLayerManager:
             # レイヤーのピクセルデータを取得
             bounds = layer.bounds()
             self._log(f"Layer bounds for {layer_id}: x={bounds.x()}, y={bounds.y()}, w={bounds.width()}, h={bounds.height()}")
-
+            
             if bounds.isEmpty():
                 error_msg = f"Layer has empty bounds: {layer_id}"
                 self._log(f"ERROR: {error_msg}")
