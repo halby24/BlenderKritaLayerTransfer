@@ -49,20 +49,36 @@ class KritaXMLRPCClient:
         self.proxy = None
         self.connected = False
         
-    def connect(self) -> bool:
+    def connect(self, debug_info: list = None) -> bool:
         """
         サーバーに接続
         
+        Args:
+            debug_info: デバッグ情報を格納するリスト（オプション）
+            
         Returns:
             bool: 接続に成功した場合True
         """
+        import time
+        
         try:
+            # ServerProxy作成
+            proxy_start = time.time()
             self.proxy = xmlrpc.client.ServerProxy(
                 self.server_url,
                 allow_none=True
             )
-            # 接続テスト
+            proxy_end = time.time()
+            if debug_info is not None:
+                debug_info.append(f"    - ServerProxy作成: {proxy_end - proxy_start:.3f}秒")
+            
+            # 接続テスト（ping）
+            ping_start = time.time()
             result = self.proxy.ping()
+            ping_end = time.time()
+            if debug_info is not None:
+                debug_info.append(f"    - ping呼び出し: {ping_end - ping_start:.3f}秒")
+            
             if result == "pong":
                 self.connected = True
                 logger.info(f"Kritaサーバーに接続しました: {self.server_url}")

@@ -54,9 +54,23 @@ class KritaXMLRPCServerThread(QThread):
     def run(self):
         """サーバーを起動"""
         try:
+            # IPv6デュアルスタックを有効化するための設定
+            import socket
+            
             # サーバーインスタンスを作成
-            self.server = SimpleXMLRPCServer(
-                (self.host, self.port),
+            class DualStackXMLRPCServer(SimpleXMLRPCServer):
+                address_family = socket.AF_INET6
+                
+                def server_bind(self):
+                    # IPv6ソケットでIPv4も受け入れる（デュアルスタック）
+                    self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                    super().server_bind()
+            
+            # IPv6アドレス形式に変換（localhostの場合は::1を使用）
+            host_addr = '::' if self.host == 'localhost' or self.host == '0.0.0.0' else self.host
+            
+            self.server = DualStackXMLRPCServer(
+                (host_addr, self.port),
                 requestHandler=RequestHandler,
                 allow_none=True,
                 logRequests=False

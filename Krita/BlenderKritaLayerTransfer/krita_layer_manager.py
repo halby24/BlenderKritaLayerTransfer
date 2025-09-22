@@ -58,7 +58,7 @@ class KritaLayerManager:
                 layer_name = parent_path + ("/" if parent_path else "") + child.name()
 
                 layer_info = {
-                    'id': child.uniqueId(),
+                    'id': child.uniqueId().toString(),
                     'name': layer_name,  # フラット化された名前
                     'visible': child.visible(),
                     'opacity': child.opacity(),
@@ -73,7 +73,7 @@ class KritaLayerManager:
                     'pinned': child.pinToTimeline() if hasattr(child, 'pinToTimeline') else False
                 }
                 layers.append(layer_info)
-                self._log(f"    Added paint layer: {layer_name} (ID: {child.uniqueId()})")
+                self._log(f"    Added paint layer: {layer_name} (ID: {child.uniqueId().toString()})")
             elif child_type == 'grouplayer':
                 # グループレイヤーの場合は子レイヤーを再帰的に収集
                 group_path = parent_path + ("/" if parent_path else "") + child.name()
@@ -93,7 +93,7 @@ class KritaLayerManager:
         """ノードを再帰的に検索してIDに一致するレイヤーを見つける"""
         children = node.childNodes()
         for child in children:
-            if child.uniqueId() == layer_id:
+            if child.uniqueId().toString() == layer_id:
                 return child
             # 子ノードも検索
             found = self._find_layer_by_id(child, layer_id)
@@ -109,7 +109,7 @@ class KritaLayerManager:
 
         bounds = layer.bounds()
         return {
-            'id': layer.uniqueId(),
+            'id': layer.uniqueId().toString(),
             'name': layer.name(),
             'visible': layer.visible(),
             'opacity': layer.opacity(),
@@ -162,7 +162,7 @@ class KritaLayerManager:
         root_node = doc.rootNode()
         root_node.addChildNode(layer, None)
 
-        return layer.uniqueId()
+        return layer.uniqueId().toString()
 
     def delete_layer(self, layer_id: str) -> bool:
         """レイヤーを削除"""
