@@ -16,6 +16,7 @@ from bpy.props import IntProperty
 from bpy.types import Operator
 from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
 import base64
+import numpy as np
 
 
 def get_connection_manager():
@@ -339,21 +340,38 @@ class KRITA_OT_layer_to_image(Operator):
             
             # ピクセルデータを設定
             # KritaのRGBAデータをBlenderの形式に変換
-            # 注意: この部分は実際のデータ形式に応じて調整が必要
             convert_start = time.time()
-            pixels = list(image_data)
             
-            # データサイズの確認
+            # numpyを使用して高速化
+            pixel_array = np.frombuffer(image_data, dtype=np.uint8)
+            
+            # データサイズの確認と調整
             expected_size = width * height * 4  # RGBA
-            if len(pixels) < expected_size:
-                # データが不足している場合はパディング
-                pixels.extend([0] * (expected_size - len(pixels)))
-            elif len(pixels) > expected_size:
-                # データが多すぎる場合はトリミング
-                pixels = pixels[:expected_size]
+            current_size = len(pixel_array)
             
-            # 正規化（バイトデータの場合）
-            pixels = [p / 255.0 for p in pixels]
+            if current_size < expected_size:
+                # データが不足している場合はパディング
+                padding = np.zeros(expected_size - current_size, dtype=np.uint8)
+                pixel_array = np.concatenate([pixel_array, padding])
+            elif current_size > expected_size:
+                # データが多すぎる場合はトリミング
+                pixel_array = pixel_array[:expected_size]
+            
+            # 正規化（バイトデータ → 0.0-1.0の範囲）- numpyでベクトル化
+            pixel_array = (pixel_array / 255.0).astype(np.float32)
+            
+            # 画像を2D配列に変換（height, width, 4チャンネル）
+            pixel_array = pixel_array.reshape(height, width, 4)
+            
+            # RGBを逆順から戻す（BGRA → RGBA）
+            pixel_array = pixel_array[:, :, [2, 1, 0, 3]]  # R, G, B, A
+            
+            # Y軸方向を反転（Krita: 上が原点、Blender: 下が原点）
+            pixel_array = np.flipud(pixel_array)
+            
+            # 1D配列に戻す
+            pixels = pixel_array.flatten()
+            
             convert_time = time.time() - convert_start
             if debug_mode:
                 self.report({'INFO'}, f"ピクセルデータ変換: {convert_time:.3f}秒 ({len(pixels)/4:.0f}ピクセル)")
@@ -424,22 +442,27 @@ class KRITA_OT_image_to_layer(Operator):
             height = image.size[1]
             
             # Blenderの画像データを取得（0.0-1.0の範囲）
-            pixels = list(image.pixels)
+            # numpyを使用して高速化
+            pixel_array = np.array(image.pixels, dtype=np.float32)
             
-            # Kritaの形式に変換（0-255の範囲）
-            pixel_bytes = bytearray()
-            for i in range(0, len(pixels), 4):
-                # RGBA各チャンネルを0-255に変換
-                r = int(pixels[i] * 255)
-                g = int(pixels[i+1] * 255)
-                b = int(pixels[i+2] * 255)
-                a = int(pixels[i+3] * 255)
-                
-                pixel_bytes.extend([r, g, b, a])
+            # 画像を2D配列に変換（height, width, 4チャンネル）
+            pixel_array = pixel_array.reshape(height, width, 4)
+            
+            # Y軸方向を反転（Blender: 下が原点、Krita: 上が原点）
+            pixel_array = np.flipud(pixel_array)
+            
+            # RGBを逆順に（RGBA → BGRA）
+            pixel_array = pixel_array[:, :, [2, 1, 0, 3]]  # B, G, R, A
+            
+            # 1D配列に戻す
+            pixel_array = pixel_array.flatten()
+            
+            # Kritaの形式に変換（0-255の範囲）- numpyでベクトル化
+            pixel_bytes = (pixel_array * 255.0).clip(0, 255).astype(np.uint8)
             
             # Kritaにレイヤー画像を送信
             client = get_connection_manager().get_client()
-            success = client.set_layer_image(selected_layer.layer_id, bytes(pixel_bytes))
+            success = client.set_layer_image(selected_layer.layer_id, pixel_bytes.tobytes())
             
             if success:
                 self.report({'INFO'}, f"画像をKritaレイヤー '{selected_layer.layer_name}' に転送しました")

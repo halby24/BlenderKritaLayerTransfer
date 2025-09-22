@@ -245,13 +245,17 @@ class KritaLayerManager:
 
     def set_layer_image(self, layer_id: str, image_data: str) -> bool:
         """レイヤーに画像データを設定（base64）"""
+        self._log(f"set_layer_image called with layer_id: {layer_id}")
+        
         layer = self.get_layer_by_id(layer_id)
         if not layer:
+            self._log(f"ERROR: Layer not found for ID: {layer_id}")
             return False
 
         try:
             # base64デコード
             pixel_data = base64.b64decode(image_data)
+            self._log(f"Decoded image data: {len(pixel_data)} bytes")
 
             # レイヤーにピクセルデータを設定
             bounds = layer.bounds()
@@ -259,12 +263,26 @@ class KritaLayerManager:
                 # デフォルトサイズを使用
                 bounds = layer.parentNode().bounds() if layer.parentNode() else None
                 if not bounds or bounds.isEmpty():
+                    self._log(f"ERROR: No valid bounds found for layer: {layer_id}")
                     return False
 
             layer.setPixelData(pixel_data, bounds.x(), bounds.y(), bounds.width(), bounds.height())
+            
+            # ビューポート表示を更新
+            doc = self.get_active_document()
+            if doc:
+                doc.refreshProjection()
+                self._log(f"Refreshed document projection after setting layer image")
+                
+                # Kritaアプリケーション全体の表示を更新
+                self.krita_instance.action('view_refresh').trigger()
+                self._log(f"Triggered view refresh")
+            
+            self._log(f"Successfully set layer image for {layer_id}")
             return True
 
         except Exception as e:
+            self._log(f"ERROR: Failed to set layer image for {layer_id}: {e}")
             logger.error(f"Failed to set layer image: {e}")
             return False
 
