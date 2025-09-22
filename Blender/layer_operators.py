@@ -311,32 +311,47 @@ class KRITA_OT_layer_to_image(Operator):
             # 画像名はレイヤーIDを使用
             image_name = selected_layer.layer_id
             
-            # 既存の同名画像があれば削除（上書き）
-            cleanup_start = time.time()
-            if image_name in bpy.data.images:
-                old_image = bpy.data.images[image_name]
-                bpy.data.images.remove(old_image)
-            cleanup_time = time.time() - cleanup_start
-            if debug_mode and cleanup_time > 0.001:
-                self.report({'INFO'}, f"既存画像クリーンアップ: {cleanup_time:.3f}秒")
-            
-            # 新しい画像を作成
             # サイズは実際のレイヤーサイズを使用
             width = max(selected_layer.width, 1)
             height = max(selected_layer.height, 1)
             
-            # 新しい画像を作成
+            # 既存画像の確認と処理
             create_start = time.time()
-            image = bpy.data.images.new(
-                name=image_name,
-                width=width,
-                height=height,
-                alpha=True,
-                float_buffer=False
-            )
+            image = None
+            
+            if image_name in bpy.data.images:
+                existing_image = bpy.data.images[image_name]
+                
+                # フォーマットが一致するかチェック
+                same_size = (existing_image.size[0] == width and existing_image.size[1] == height)
+                same_format = (existing_image.is_float == False and existing_image.alpha_mode == 'PREMUL')
+                
+                if same_size and same_format:
+                    # フォーマットが一致する場合は既存画像を再利用
+                    image = existing_image
+                    if debug_mode:
+                        self.report({'INFO'}, f"既存画像を再利用: {width}x{height}")
+                else:
+                    # フォーマットが異なる場合は削除して新規作成
+                    bpy.data.images.remove(existing_image)
+                    if debug_mode:
+                        self.report({'INFO'}, f"フォーマット不一致のため既存画像を削除: {existing_image.size[0]}x{existing_image.size[1]} → {width}x{height}")
+            
+            # 新しい画像を作成（必要な場合のみ）
+            if image is None:
+                image = bpy.data.images.new(
+                    name=image_name,
+                    width=width,
+                    height=height,
+                    alpha=True,
+                    float_buffer=False
+                )
+                if debug_mode:
+                    self.report({'INFO'}, f"新しい画像を作成: {width}x{height}")
+            
             create_time = time.time() - create_start
             if debug_mode:
-                self.report({'INFO'}, f"Blender画像作成: {create_time:.3f}秒 ({width}x{height})")
+                self.report({'INFO'}, f"画像準備処理: {create_time:.3f}秒")
             
             # ピクセルデータを設定
             # KritaのRGBAデータをBlenderの形式に変換

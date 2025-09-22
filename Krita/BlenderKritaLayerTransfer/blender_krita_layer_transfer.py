@@ -275,25 +275,6 @@ class MyDocker(DockWidget):
         self.log_text.setMaximumHeight(200)
         layout.addWidget(self.log_text)
 
-        # レイヤー操作ボタン
-        layout.addWidget(QLabel("レイヤー操作:"))
-
-        layer_button_layout = QVBoxLayout()
-
-        refresh_button = QPushButton("レイヤーリストを更新")
-        refresh_button.clicked.connect(self.refresh_layers)
-        layer_button_layout.addWidget(refresh_button)
-
-        export_button = QPushButton("現在のレイヤーを転送")
-        export_button.clicked.connect(self.export_current_layer)
-        layer_button_layout.addWidget(export_button)
-
-        import_button = QPushButton("Blenderから画像を読み込み")
-        import_button.clicked.connect(self.import_from_blender)
-        layer_button_layout.addWidget(import_button)
-
-        layout.addLayout(layer_button_layout)
-
         # スペーサー
         layout.addStretch()
 
@@ -349,20 +330,6 @@ class MyDocker(DockWidget):
         self.log_text.append(f"エラー: {error_msg}")
         self.handle_server_stopped()  # UIを停止状態にリセット
 
-    def refresh_layers(self):
-        """レイヤーリストを更新"""
-        self.log_text.append("レイヤーリストを更新中...")
-        # TODO: 実際のレイヤー情報取得処理
-
-    def export_current_layer(self):
-        """現在のレイヤーをエクスポート"""
-        self.log_text.append("現在のレイヤーを転送中...")
-        # TODO: レイヤーエクスポート処理
-
-    def import_from_blender(self):
-        """Blenderから画像をインポート"""
-        self.log_text.append("Blenderから画像を読み込み中...")
-        # TODO: インポート処理
 
     def canvasChanged(self, canvas):
         pass
