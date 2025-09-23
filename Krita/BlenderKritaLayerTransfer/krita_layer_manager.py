@@ -497,8 +497,12 @@ class KritaLayerManager:
                 self._log(f"Refreshed document projection after setting layer image")
 
                 # Kritaアプリケーション全体の表示を更新
-                self.krita_instance.action('view_refresh').trigger()
-                self._log(f"Triggered view refresh")
+                view_refresh_action = self.krita_instance.action('view_refresh')
+                if view_refresh_action:
+                    view_refresh_action.trigger()
+                    self._log(f"Triggered view refresh")
+                else:
+                    self._log(f"Warning: view_refresh action not found")
 
             self._log(f"Successfully set layer image for {layer_id} from {image_path}")
             return True

@@ -375,7 +375,17 @@ class MyDocker(DockWidget):
         layout.addLayout(port_layout)
 
         # ログ表示エリア
-        layout.addWidget(QLabel("サーバーログ:"))
+        log_header_layout = QHBoxLayout()
+        log_header_layout.addWidget(QLabel("サーバーログ:"))
+        log_header_layout.addStretch()
+        
+        self.clear_log_button = QPushButton("ログクリア")
+        self.clear_log_button.clicked.connect(self.clear_log)
+        self.clear_log_button.setMaximumWidth(80)
+        log_header_layout.addWidget(self.clear_log_button)
+        
+        layout.addLayout(log_header_layout)
+        
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
         self.log_text.setMaximumHeight(200)
@@ -446,6 +456,9 @@ class MyDocker(DockWidget):
         self.log_text.append(f"エラー: {error_msg}")
         self.handle_server_stopped()  # UIを停止状態にリセット
 
+    def clear_log(self):
+        """ログをクリア"""
+        self.log_text.clear()
 
     def debug_export_selected_layer(self):
         """デバッグ用：選択中のレイヤーをエクスポート"""

@@ -116,9 +116,13 @@ class VIEW3D_PT_krita_layers(Panel):
             detail_row.label(text=f"Type: {selected_layer.layer_type}")
             
             # アクションボタン
-            action_col = info_box.column(align=True)
-            action_col.operator("krita.layer_to_image", text="Krita → Blender", icon='IMPORT')
-            action_col.operator("krita.image_to_layer", text="Blender → Krita", icon='EXPORT')
+            action_row = info_box.row(align=True)
+            action_row.operator("krita.layer_to_image", text="Krita → Blender", icon='IMPORT')
+            action_row.operator("krita.image_to_layer", text="Blender → Krita", icon='EXPORT')
+            
+            # プレビューボタン
+            preview_row = info_box.row(align=True)
+            preview_row.operator("krita.preview_image", text="Preview Image", icon='IMAGE_DATA')
 
 
 # UIクラスのリスト（登録用）

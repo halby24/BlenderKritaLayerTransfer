@@ -18,7 +18,6 @@ from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
 import base64
 import numpy as np
 import os
-import tempfile
 
 
 def get_client(context):
@@ -439,28 +438,46 @@ class KRITA_OT_image_to_layer(Operator):
         
         selected_layer = props.krita_layers[props.selected_layer_index]
         
-        # レイヤーIDを画像名として使用しているので、該当画像を探す
-        image_name = selected_layer.layer_id
-        
-        if image_name not in bpy.data.images:
-            self.report({'ERROR'}, f"画像 '{image_name}' が見つかりません。先にConvert to Blender Imageを実行してください")
+        # 画像保存ディレクトリが設定されているか確認
+        if not props.image_directory:
+            self.report({'ERROR'}, "画像保存ディレクトリを設定してください")
             return {'CANCELLED'}
         
-        image = bpy.data.images[image_name]
+        # 選択されたレイヤーIDに対応するBlender画像を検索
+        target_image = None
+        for image in bpy.data.images.values():
+            if hasattr(image, 'get') and image.get('layer_id') == selected_layer.layer_id:
+                target_image = image
+                break
+        
+        if not target_image:
+            self.report({'ERROR'}, f"レイヤー '{selected_layer.layer_name}' に対応する画像が見つかりません。先にKrita → Blenderを実行してください")
+            return {'CANCELLED'}
         
         try:
-            # Blender画像を一時PNGファイルとして保存
-            temp_file = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
-            temp_path = temp_file.name
-            temp_file.close()
+            # 出力ファイルパスを生成
+            safe_layer_name = selected_layer.layer_name.split('/')[-1] if '/' in selected_layer.layer_name else selected_layer.layer_name
+            safe_layer_name = safe_layer_name.replace('/', '_').replace('\\', '_').replace(':', '_')
+            filename = f"{safe_layer_name}_{selected_layer.layer_id[:8]}.png"
+            save_path = os.path.join(props.image_directory, filename).replace('\\', '/')
             
-            # 画像を一時ファイルとして保存
+            # 画像をファイルに保存
             save_start = time.time()
-            image.save_render(temp_path, scene=context.scene)
+            
+            # 出力ディレクトリを作成
+            os.makedirs(os.path.dirname(save_path), exist_ok=True)
+            
+            # 画像を保存
+            target_image.save_render(save_path, scene=context.scene)
             save_time = time.time() - save_start
             
             if debug_mode:
-                self.report({'INFO'}, f"画像をPNGとして保存: {save_time:.3f}秒 → {temp_path}")
+                self.report({'INFO'}, f"画像を保存: {save_time:.3f}秒 → {save_path}")
+            
+            # 保存されたファイルが存在するか確認
+            if not os.path.exists(save_path):
+                self.report({'ERROR'}, f"画像の保存に失敗しました: {save_path}")
+                return {'CANCELLED'}
             
             # Kritaにレイヤー画像を送信（ファイルパス）
             client = get_client(context)
@@ -470,21 +487,13 @@ class KRITA_OT_image_to_layer(Operator):
             
             try:
                 send_start = time.time()
-                success = client.set_layer_image(selected_layer.layer_id, temp_path)
+                success = client.set_layer_image(selected_layer.layer_id, save_path)
                 send_time = time.time() - send_start
                 
                 if debug_mode:
                     self.report({'INFO'}, f"Kritaへの送信: {send_time:.3f}秒")
             finally:
                 client.disconnect()
-            
-            # 一時ファイルを削除
-            try:
-                os.remove(temp_path)
-                if debug_mode:
-                    self.report({'INFO'}, f"一時ファイル削除: {temp_path}")
-            except:
-                pass  # 削除に失敗しても処理を継続
             
             if success:
                 total_time = time.time() - start_time
@@ -535,6 +544,65 @@ class KRITA_OT_select_layer(Operator):
         return {'FINISHED'}
 
 
+class KRITA_OT_preview_image(Operator):
+    """選択したレイヤーに対応する画像をプレビュー"""
+    bl_idname = "krita.preview_image"
+    bl_label = "Preview Image"
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        # レイヤーが選択されているか確認
+        if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
+            self.report({'ERROR'}, "レイヤーが選択されていません")
+            return {'CANCELLED'}
+        
+        selected_layer = props.krita_layers[props.selected_layer_index]
+        
+        # 選択されたレイヤーIDに対応するBlender画像を検索
+        target_image = None
+        for image in bpy.data.images.values():
+            if hasattr(image, 'get') and image.get('layer_id') == selected_layer.layer_id:
+                target_image = image
+                break
+        
+        if not target_image:
+            self.report({'ERROR'}, f"レイヤー '{selected_layer.layer_name}' に対応する画像が見つかりません。先にKrita → Blenderを実行してください")
+            return {'CANCELLED'}
+        
+        # Texture Paintワークスペースが存在するか確認
+        texture_paint_workspace = None
+        for workspace in bpy.data.workspaces:
+            if workspace.name == "Texture Paint":
+                texture_paint_workspace = workspace
+                break
+        
+        if texture_paint_workspace:
+            # Texture Paintワークスペースに切り替え
+            context.window.workspace = texture_paint_workspace
+            self.report({'INFO'}, f"Texture Paintワークスペースに切り替えました")
+        
+        # Image Editorエリアを探して画像を設定
+        image_editor_found = False
+        for area in context.screen.areas:
+            if area.type == 'IMAGE_EDITOR':
+                for space in area.spaces:
+                    if space.type == 'IMAGE_EDITOR':
+                        space.image = target_image
+                        image_editor_found = True
+                        break
+                if image_editor_found:
+                    break
+        
+        if image_editor_found:
+            self.report({'INFO'}, f"画像 '{target_image.name}' をImage Editorで表示しました")
+        else:
+            self.report({'WARNING'}, "Image Editorが見つかりませんでした")
+            
+        return {'FINISHED'}
+
+
 # レイヤー操作関連のクラスリスト（登録用）
 layer_operator_classes = [
     KRITA_OT_refresh_layers,
@@ -543,4 +611,5 @@ layer_operator_classes = [
     KRITA_OT_layer_to_image,
     KRITA_OT_image_to_layer,
     KRITA_OT_select_layer,
+    KRITA_OT_preview_image,
 ]
