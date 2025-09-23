@@ -37,9 +37,9 @@ jobs:
         # バージョン番号を更新
         sed -i "s/version = \"[^\"]*\"/version = \"${{ steps.version.outputs.VERSION }}\"/" blender_manifest.toml
         sed -i "s/\"version\": ([^)]*)/\"version\": ($(echo ${{ steps.version.outputs.VERSION }} | sed 's/\./,\ /g'))/" __init__.py
+        # ZIPファイルを作成（Blenderフォルダの中身をzip直下に配置）
+        zip -r ../blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip . -x "*.pyc" "*__pycache__*" "*.git*" "package-lock.json" "uv.lock" "pyproject.toml" "README.md"
         cd ..
-        # ZIPファイルを作成（Blenderフォルダ全体を含む）
-        zip -r blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip Blender/ -x "*.pyc" -x "*__pycache__*" -x "*.git*" -x "Blender/package-lock.json" -x "Blender/uv.lock" -x "Blender/pyproject.toml" -x "Blender/README.md"
         echo "Blender addon package created"
     
     - name: Create Krita plugin package
