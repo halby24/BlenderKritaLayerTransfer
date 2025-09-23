@@ -1,0 +1,64 @@
+name: Test Build
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Test Blender addon structure
+      run: |
+        echo "Testing Blender addon structure..."
+        # 必要なファイルが存在することを確認
+        test -f Blender/__init__.py || exit 1
+        test -f Blender/blender_manifest.toml || exit 1
+        test -f Blender/krita_xmlrpc_client.py || exit 1
+        test -f Blender/layer_operators.py || exit 1
+        test -f Blender/ui_panels.py || exit 1
+        echo "✓ Blender addon structure is valid"
+    
+    - name: Test Krita plugin structure
+      run: |
+        echo "Testing Krita plugin structure..."
+        # 必要なファイルが存在することを確認
+        test -f Krita/BlenderKritaLayerTransfer/__init__.py || exit 1
+        test -f Krita/BlenderKritaLayerTransfer/blender_krita_layer_transfer.py || exit 1
+        test -f Krita/BlenderKritaLayerTransfer/krita_layer_manager.py || exit 1
+        test -f Krita/BlenderKritaLayerTransfer.desktop || exit 1
+        echo "✓ Krita plugin structure is valid"
+    
+    - name: Create test packages
+      run: |
+        # Blenderアドオンのテストパッケージ
+        echo "Creating Blender addon test package..."
+        zip -r blender_addon_test.zip Blender/ -x "*.pyc" -x "*__pycache__*" -x "*.git*"
+        unzip -t blender_addon_test.zip > /dev/null || exit 1
+        echo "✓ Blender addon package created successfully"
+        
+        # Kritaプラグインのテストパッケージ
+        echo "Creating Krita plugin test package..."
+        mkdir -p krita_test/pykrita
+        cp -r Krita/BlenderKritaLayerTransfer krita_test/pykrita/
+        cp Krita/BlenderKritaLayerTransfer.desktop krita_test/pykrita/
+        cd krita_test
+        zip -r ../krita_plugin_test.zip pykrita/ -x "*.pyc" -x "*__pycache__*" -x "*.git*"
+        cd ..
+        unzip -t krita_plugin_test.zip > /dev/null || exit 1
+        echo "✓ Krita plugin package created successfully"
+    
+    - name: Upload test artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: test-packages
+        path: |
+          blender_addon_test.zip
+          krita_plugin_test.zip

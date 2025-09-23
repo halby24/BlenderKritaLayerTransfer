@@ -1,0 +1,144 @@
+name: Create Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (e.g., 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set version
+      id: version
+      run: |
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          VERSION="${{ github.event.inputs.version }}"
+        else
+          VERSION=${GITHUB_REF#refs/tags/v}
+        fi
+        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        echo "Building version: $VERSION"
+    
+    - name: Create Blender addon package
+      run: |
+        # Blenderアドオン用のZIPファイルを作成
+        cd Blender
+        # バージョン番号を更新
+        sed -i "s/version = \"[^\"]*\"/version = \"${{ steps.version.outputs.VERSION }}\"/" blender_manifest.toml
+        sed -i "s/\"version\": ([^)]*)/\"version\": ($(echo ${{ steps.version.outputs.VERSION }} | tr '.' ', '))/" __init__.py
+        cd ..
+        # ZIPファイルを作成（Blenderフォルダ全体を含む）
+        zip -r blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip Blender/ -x "*.pyc" -x "*__pycache__*" -x "*.git*" -x "Blender/package-lock.json" -x "Blender/uv.lock" -x "Blender/pyproject.toml" -x "Blender/README.md"
+        echo "Blender addon package created"
+    
+    - name: Create Krita plugin package
+      run: |
+        # Kritaプラグイン用のZIPファイルを作成
+        mkdir -p krita_plugin_temp/pykrita
+        # プラグインフォルダをコピー
+        cp -r Krita/BlenderKritaLayerTransfer krita_plugin_temp/pykrita/
+        # .desktopファイルをコピー
+        cp Krita/BlenderKritaLayerTransfer.desktop krita_plugin_temp/pykrita/
+        # Manual.htmlをコピー（存在する場合）
+        if [ -f "Krita/Manual.html" ]; then
+          cp Krita/Manual.html krita_plugin_temp/pykrita/BlenderKritaLayerTransfer/
+        fi
+        # ZIPファイルを作成
+        cd krita_plugin_temp
+        zip -r ../blender_krita_layer_transfer_krita_v${{ steps.version.outputs.VERSION }}.zip pykrita/ -x "*.pyc" -x "*__pycache__*" -x "*.git*" -x "*test*.py"
+        cd ..
+        rm -rf krita_plugin_temp
+        echo "Krita plugin package created"
+    
+    - name: Create combined package
+      run: |
+        # 両方を含む統合パッケージを作成
+        mkdir -p combined_temp
+        # Blenderアドオンをコピー
+        cp -r Blender combined_temp/
+        # Kritaプラグインをコピー
+        cp -r Krita combined_temp/
+        # READMEとLICENSEをコピー
+        cp README.md combined_temp/
+        cp LICENSE combined_temp/
+        # ZIPファイルを作成
+        cd combined_temp
+        zip -r ../blender_krita_layer_transfer_complete_v${{ steps.version.outputs.VERSION }}.zip . -x "*.pyc" -x "*__pycache__*" -x "*.git*" -x "*test*.py" -x "*/pyproject.toml" -x "*/pyrightconfig.json" -x "*/package-lock.json" -x "*/uv.lock"
+        cd ..
+        rm -rf combined_temp
+        echo "Combined package created"
+    
+    - name: Create Release
+      id: create_release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: v${{ steps.version.outputs.VERSION }}
+        release_name: Release v${{ steps.version.outputs.VERSION }}
+        body: |
+          ## Blender Krita Layer Transfer v${{ steps.version.outputs.VERSION }}
+          
+          BlenderとKrita間でレイヤーを双方向転送するアドオン/プラグインです。
+          
+          ### ダウンロード
+          
+          - **Blenderユーザー向け**: `blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip`
+            - Blender > Edit > Preferences > Add-ons > Install からインストール
+          
+          - **Kritaユーザー向け**: `blender_krita_layer_transfer_krita_v${{ steps.version.outputs.VERSION }}.zip`
+            - 解凍してpykritaフォルダの中身をKritaのプラグインディレクトリにコピー
+          
+          - **完全パッケージ**: `blender_krita_layer_transfer_complete_v${{ steps.version.outputs.VERSION }}.zip`
+            - 両方のプラグイン、README、ライセンスを含む
+          
+          ### インストール方法
+          
+          詳細なインストール方法は[README](https://github.com/${{ github.repository }}/blob/main/README.md)をご覧ください。
+          
+          ### 変更履歴
+          
+          最新の機能と修正については[コミット履歴](https://github.com/${{ github.repository }}/commits/main)をご覧ください。
+        draft: false
+        prerelease: false
+    
+    - name: Upload Blender Addon
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip
+        asset_name: blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip
+        asset_content_type: application/zip
+    
+    - name: Upload Krita Plugin
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./blender_krita_layer_transfer_krita_v${{ steps.version.outputs.VERSION }}.zip
+        asset_name: blender_krita_layer_transfer_krita_v${{ steps.version.outputs.VERSION }}.zip
+        asset_content_type: application/zip
+    
+    - name: Upload Complete Package
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./blender_krita_layer_transfer_complete_v${{ steps.version.outputs.VERSION }}.zip
+        asset_name: blender_krita_layer_transfer_complete_v${{ steps.version.outputs.VERSION }}.zip
+        asset_content_type: application/zip
