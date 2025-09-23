@@ -36,7 +36,7 @@ jobs:
         cd Blender
         # バージョン番号を更新
         sed -i "s/version = \"[^\"]*\"/version = \"${{ steps.version.outputs.VERSION }}\"/" blender_manifest.toml
-        sed -i "s/\"version\": ([^)]*)/\"version\": ($(echo ${{ steps.version.outputs.VERSION }} | tr '.' ', '))/" __init__.py
+        sed -i "s/\"version\": ([^)]*)/\"version\": ($(echo ${{ steps.version.outputs.VERSION }} | sed 's/\./,\ /g'))/" __init__.py
         cd ..
         # ZIPファイルを作成（Blenderフォルダ全体を含む）
         zip -r blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip Blender/ -x "*.pyc" -x "*__pycache__*" -x "*.git*" -x "Blender/package-lock.json" -x "Blender/uv.lock" -x "Blender/pyproject.toml" -x "Blender/README.md"
