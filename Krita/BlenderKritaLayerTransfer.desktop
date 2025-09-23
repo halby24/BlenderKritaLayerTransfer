@@ -5,4 +5,4 @@ X-KDE-Library=BlenderKritaLayerTransfer
 X-Python-2-Compatible=false
 X-Krita-Manual=Manual.html
 Name=Blender Krita Layer Transfer
-Comment=
+Comment=BlenderとKrita間でレイヤーデータを双方向転送するXMLRPCサーバープラグイン
