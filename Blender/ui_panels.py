@@ -53,13 +53,6 @@ class VIEW3D_PT_krita_transfer(Panel):
         
         # Kritaからレイヤー読み込み
         col.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
-        
-        col.separator()
-        col.label(text="Transfer Operations:")
-        col.operator("krita.import_layers", icon='IMPORT')
-        col.operator("krita.export_layers", icon='EXPORT')
-        col.separator()
-        col.operator("krita.sync_layers", icon='FILE_REFRESH')
 
 
 class VIEW3D_PT_krita_layers(Panel):
@@ -96,22 +89,13 @@ class VIEW3D_PT_krita_layers(Panel):
             select_op = row.operator("krita.select_layer", text="", icon='RADIOBUT_ON' if props.selected_layer_index == i else 'RADIOBUT_OFF')
             select_op.layer_index = i
             
-            # 表示/非表示ボタン
-            vis_icon = 'HIDE_OFF' if layer.visible else 'HIDE_ON'
-            vis_op = row.operator("krita.toggle_layer_visibility", text="", icon=vis_icon)
-            vis_op.layer_index = i
-            
-            
             # レイヤータイプアイコン
             type_icon = 'OUTLINER_OB_GROUP_INSTANCE' if layer.layer_type == 'grouplayer' else 'IMAGE_DATA'
             row.label(text="", icon=type_icon)
             
-            # レイヤー名（インデント付き）
-            indent = "  " * layer.depth
-            row.label(text=f"{indent}{layer.layer_name}")
-            
-            # 不透明度表示
-            row.label(text=f"{layer.opacity}%")
+            # レイヤー名のみ表示（階層表示なし）
+            layer_display_name = layer.layer_name.split('/')[-1] if '/' in layer.layer_name else layer.layer_name
+            row.label(text=layer_display_name)
         
         # 選択されたレイヤーの情報表示
         if props.selected_layer_index >= 0 and props.selected_layer_index < len(props.krita_layers):
@@ -131,22 +115,10 @@ class VIEW3D_PT_krita_layers(Panel):
             detail_row.label(text=f"Size: {selected_layer.width}x{selected_layer.height}")
             detail_row.label(text=f"Type: {selected_layer.layer_type}")
             
-            
-            # 不透明度ステータス表示
-            opacity_row = info_box.row()
-            opacity_row.label(text=f"Opacity: {selected_layer.opacity}%")
-            
             # アクションボタン
             action_col = info_box.column(align=True)
-            
-            # ファイルパス参照方式（推奨）
-            filepath_row = action_col.row(align=True)
-            filepath_row.operator("krita.layer_to_image_filepath", text="Export to File Path", icon='FILE_IMAGE')
-            
-            # 従来の一時ファイル方式
-            temp_row = action_col.row(align=True)
-            temp_row.operator("krita.layer_to_image", text="Convert (Temp File)", icon='IMAGE_DATA')
-            temp_row.operator("krita.image_to_layer", text="Transfer to Krita", icon='EXPORT')
+            action_col.operator("krita.layer_to_image", text="Krita → Blender", icon='IMPORT')
+            action_col.operator("krita.image_to_layer", text="Blender → Krita", icon='EXPORT')
 
 
 # UIクラスのリスト（登録用）

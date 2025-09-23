@@ -311,7 +311,7 @@ class KritaXMLRPCClient:
     
     def get_layer_image(self, layer_id: str) -> str:
         """
-        特定レイヤーの画像パスを取得（一時ディレクトリ使用）
+        特定レイヤーの画像パスを取得（一時ディレクトリ使用、後方互換性のために残存）
         
         Args:
             layer_id: レイヤーID

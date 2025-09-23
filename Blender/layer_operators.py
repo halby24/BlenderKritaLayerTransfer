@@ -290,10 +290,10 @@ class KRITA_OT_set_layer_opacity(Operator):
         return {'FINISHED'}
 
 
-class KRITA_OT_layer_to_image_filepath(Operator):
-    """選択したKritaレイヤーをファイルパス参照でBlender Imageに変換"""
-    bl_idname = "krita.layer_to_image_filepath"
-    bl_label = "Convert Layer to Image (File Path)"
+class KRITA_OT_layer_to_image(Operator):
+    """選択したKritaレイヤーをBlender Imageに変換"""
+    bl_idname = "krita.layer_to_image"
+    bl_label = "Convert Layer to Image"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -329,28 +329,10 @@ class KRITA_OT_layer_to_image_filepath(Operator):
                 return {'CANCELLED'}
             
             try:
-                # 新しいメソッドを試行
-                try:
-                    success = client.export_layer_to_path(selected_layer.layer_id, export_path)
-                    export_time = time.time() - export_start
-                    if debug_mode:
-                        self.report({'INFO'}, f"Kritaエクスポート（直接）: {export_time:.3f}秒")
-                except Exception as e:
-                    if debug_mode:
-                        self.report({'WARNING'}, f"直接エクスポート失敗、従来方式を試行: {str(e)}")
-                    
-                    # フォールバック：従来の一時ファイル方式を使用してコピー
-                    temp_path = client.get_layer_image(selected_layer.layer_id)
-                    if temp_path and os.path.exists(temp_path):
-                        import shutil
-                        # 出力ディレクトリを作成
-                        os.makedirs(os.path.dirname(export_path), exist_ok=True)
-                        shutil.copy2(temp_path, export_path)
-                        success = True
-                        if debug_mode:
-                            self.report({'INFO'}, f"従来方式でコピー完了: {temp_path} -> {export_path}")
-                    else:
-                        success = False
+                success = client.export_layer_to_path(selected_layer.layer_id, export_path)
+                export_time = time.time() - export_start
+                if debug_mode:
+                    self.report({'INFO'}, f"Kritaエクスポート: {export_time:.3f}秒")
             finally:
                 client.disconnect()
             
@@ -363,8 +345,20 @@ class KRITA_OT_layer_to_image_filepath(Operator):
                 self.report({'ERROR'}, f"エクスポートされたファイルが見つかりません: {export_path}")
                 return {'CANCELLED'}
             
-            # 画像名はレイヤーIDを使用
-            image_name = selected_layer.layer_id
+            # 画像名をレイヤー名から生成（重複回避）
+            base_name = selected_layer.layer_name.split('/')[-1] if '/' in selected_layer.layer_name else selected_layer.layer_name
+            image_name = base_name
+            
+            # 重複チェックと番号付け
+            counter = 1
+            while image_name in bpy.data.images:
+                # 既存画像が同じレイヤーIDの場合は更新、そうでなければ新しい名前を生成
+                existing_image = bpy.data.images[image_name]
+                if hasattr(existing_image, 'get') and existing_image.get('layer_id') == selected_layer.layer_id:
+                    break  # 同じレイヤーの画像なので更新する
+                else:
+                    counter += 1
+                    image_name = f"{base_name}.{counter:03d}"
             
             # PNG画像を読み込み
             load_start = time.time()
@@ -379,6 +373,8 @@ class KRITA_OT_layer_to_image_filepath(Operator):
                 existing_image.filepath = export_path
                 existing_image.source = 'FILE'
                 existing_image.reload()
+                # レイヤーIDを保存/更新
+                existing_image['layer_id'] = selected_layer.layer_id
                 
                 image = existing_image
                 if debug_mode:
@@ -387,6 +383,8 @@ class KRITA_OT_layer_to_image_filepath(Operator):
                 # 新規画像として読み込み
                 image = bpy.data.images.load(export_path, check_existing=False)
                 image.name = image_name
+                # レイヤーIDをカスタムプロパティとして保存
+                image['layer_id'] = selected_layer.layer_id
                 if debug_mode:
                     self.report({'INFO'}, f"新規画像を作成: {image_name}")
             
@@ -401,7 +399,7 @@ class KRITA_OT_layer_to_image_filepath(Operator):
             if debug_mode:
                 self.report({'INFO'}, f"[完了] 総処理時間: {total_time:.3f}秒")
             
-            self.report({'INFO'}, f"レイヤー '{selected_layer.layer_name}' をBlender Imageに変換しました (ファイルパス: {export_path})")
+            self.report({'INFO'}, f"レイヤー '{selected_layer.layer_name}' をBlender Imageに変換しました")
             
             # Image Editorで表示（オプション）
             for area in context.screen.areas:
@@ -419,132 +417,6 @@ class KRITA_OT_layer_to_image_filepath(Operator):
         return {'CANCELLED'}
 
 
-class KRITA_OT_layer_to_image(Operator):
-    """選択したKritaレイヤーをBlender Imageに変換（従来の一時ファイル方式）"""
-    bl_idname = "krita.layer_to_image"
-    bl_label = "Convert Layer to Image (Temp File)"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def execute(self, context):
-        import time
-        start_time = time.time()
-        
-        props = context.scene.krita_transfer_props
-        debug_mode = get_debug_mode(context)
-        
-        # レイヤーが選択されているか確認
-        if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
-            self.report({'ERROR'}, "レイヤーが選択されていません")
-            return {'CANCELLED'}
-        
-        selected_layer = props.krita_layers[props.selected_layer_index]
-        
-        try:
-            # Kritaからレイヤー画像のパスを取得
-            fetch_start = time.time()
-            client = get_client(context)
-            if not client.connect():
-                self.report({'ERROR'}, "Kritaサーバーに接続できません")
-                return {'CANCELLED'}
-            
-            try:
-                image_path = client.get_layer_image(selected_layer.layer_id)
-                fetch_time = time.time() - fetch_start
-                if debug_mode:
-                    self.report({'INFO'}, f"画像パス取得: {fetch_time:.3f}秒")
-            finally:
-                client.disconnect()
-            
-            if not image_path or not os.path.exists(image_path):
-                self.report({'ERROR'}, f"レイヤー画像の取得に失敗しました: {image_path}")
-                return {'CANCELLED'}
-            
-            # 画像名はレイヤーIDを使用
-            image_name = selected_layer.layer_id
-            
-            # PNG画像を読み込み
-            load_start = time.time()
-            
-            # 既存の同名画像があるかチェック
-            if image_name in bpy.data.images:
-                existing_image = bpy.data.images[image_name]
-                if debug_mode:
-                    self.report({'INFO'}, f"既存画像を更新: {image_name}")
-                
-                # 既存画像のデータを新しい画像で置き換え
-                # 一時的に新しい画像を読み込み
-                temp_image = bpy.data.images.load(image_path, check_existing=False)
-                
-                try:
-                    # 既存画像のサイズを新しい画像に合わせて変更
-                    existing_image.scale(temp_image.size[0], temp_image.size[1])
-                    
-                    # ピクセルデータをコピー
-                    existing_image.pixels[:] = temp_image.pixels[:]
-                    
-                    # 画像の更新をBlenderに通知
-                    existing_image.update()
-                    
-                    image = existing_image
-                    if debug_mode:
-                        self.report({'INFO'}, f"既存画像データを更新完了")
-                finally:
-                    # 一時画像を削除
-                    bpy.data.images.remove(temp_image)
-            else:
-                # 新規画像として読み込み
-                image = bpy.data.images.load(image_path, check_existing=False)
-                image.name = image_name
-                if debug_mode:
-                    self.report({'INFO'}, f"新規画像を作成: {image_name}")
-            
-            load_time = time.time() - load_start
-            if debug_mode:
-                self.report({'INFO'}, f"PNG画像読み込み: {load_time:.3f}秒 ({image.size[0]}x{image.size[1]})")
-            
-            # Straight Alphaに設定（Premultipliedではなく）
-            image.alpha_mode = 'STRAIGHT'
-            
-            # 画像をBlendファイルに埋め込み
-            pack_start = time.time()
-            image.pack()
-            pack_time = time.time() - pack_start
-            if debug_mode:
-                self.report({'INFO'}, f"画像パック: {pack_time:.3f}秒")
-            
-            # 一時ファイルを削除（オプション）
-            try:
-                os.remove(image_path)
-                if debug_mode:
-                    self.report({'INFO'}, f"一時ファイル削除: {image_path}")
-            except:
-                pass  # 削除に失敗しても処理を継続
-            
-            total_time = time.time() - start_time
-            if debug_mode:
-                self.report({'INFO'}, f"[完了] 総処理時間: {total_time:.3f}秒")
-            
-            self.report({'INFO'}, f"レイヤー '{selected_layer.layer_name}' をBlender Imageに変換しました (ID: {image_name})")
-            
-            # Image Editorで表示（オプション）
-            for area in context.screen.areas:
-                if area.type == 'IMAGE_EDITOR':
-                    area.spaces.active.image = image
-                    break
-                    
-            return {'FINISHED'}
-            
-        except KritaServerError as e:
-            error_msg = f"Kritaサーバーエラー: {str(e)}"
-            if hasattr(e, 'error_code') and e.error_code:
-                error_msg += f" (コード: {e.error_code})"
-            self.report({'ERROR'}, error_msg)
-        except Exception as e:
-            self.report({'ERROR'}, f"画像変換エラー: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            
-        return {'CANCELLED'}
 
 
 class KRITA_OT_image_to_layer(Operator):
@@ -668,7 +540,6 @@ layer_operator_classes = [
     KRITA_OT_refresh_layers,
     KRITA_OT_toggle_layer_visibility,
     KRITA_OT_set_layer_opacity,
-    KRITA_OT_layer_to_image_filepath,
     KRITA_OT_layer_to_image,
     KRITA_OT_image_to_layer,
     KRITA_OT_select_layer,

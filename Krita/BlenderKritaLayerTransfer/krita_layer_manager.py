@@ -302,7 +302,7 @@ class KritaLayerManager:
                 # boundsはexportlayersプラグイン同様にレイヤーの境界を使用
                 # ただし、クロップしない場合はQRect()を渡す
                 from PyQt5.QtCore import QRect
-                bounds = QRect()  # 空のQRectはレイヤー全体を意味する
+                bounds = QRect(0, 0, doc.width(), doc.height())  # document size全体を指定
 
                 # InfoObjectを新規作成（exportlayers方式）
                 info_object = InfoObject()
@@ -385,7 +385,7 @@ class KritaLayerManager:
                 # boundsはexportlayersプラグイン同様にレイヤーの境界を使用
                 # ただし、クロップしない場合はQRect()を渡す
                 from PyQt5.QtCore import QRect
-                bounds = QRect()  # 空のQRectはレイヤー全体を意味する
+                bounds = QRect(0, 0, doc.width(), doc.height())  # document size全体を指定
 
                 # InfoObjectを新規作成（exportlayers方式）
                 info_object = InfoObject()
