@@ -90,103 +90,72 @@ class KritaTransferProperties(PropertyGroup):
         max=65535
     )
 
+    # 画像保存ディレクトリ設定
+    image_directory: StringProperty(
+        name="Image Directory",
+        description="Kritaから画像を書き出すディレクトリパス",
+        default="",
+        subtype='DIR_PATH'
+    )
+
     # Kritaレイヤー一覧
     krita_layers: CollectionProperty(type=KritaLayerItem)
     selected_layer_index: IntProperty(default=-1)
 
-    # 接続状態
-    is_connected: BoolProperty(default=False)
 
 
-class KritaConnectionManager:
-    """Krita接続管理クラス"""
+def create_client(host: str, port: int) -> KritaXMLRPCClient:
+    """一時的なKritaクライアントを作成"""
+    return KritaXMLRPCClient(host=host, port=port)
+
+
+def test_connection(host: str, port: int) -> tuple[bool, str, list]:
+    """
+    Kritaサーバーへの接続テスト
     
-    def __init__(self):
-        self._client = None
-        self._connected = False
+    Returns:
+        tuple[bool, str, list]: (成功フラグ, メッセージ, デバッグ情報リスト)
+    """
+    import time
+    start_time = time.time()
+    debug_info = []
     
-    def connect(self, host: str, port: int) -> tuple[bool, str, list]:
-        """
-        Kritaサーバーに接続
+    try:
+        debug_info.append(f"[接続テスト開始] {host}:{port}への接続を確認...")
         
-        Returns:
-            tuple[bool, str, list]: (成功フラグ, メッセージ, デバッグ情報リスト)
-        """
-        import time
-        start_time = time.time()
-        debug_info = []
+        # クライアント作成
+        client_start = time.time()
+        client = create_client(host=host, port=port)
+        client_end = time.time()
+        debug_info.append(f"  - クライアント作成: {client_end - client_start:.3f}秒")
         
-        try:
-            debug_info.append(f"[接続開始] {host}:{port}への接続を開始...")
+        # 接続テスト
+        connect_start = time.time()
+        client_debug = []
+        if client.connect(client_debug):
+            connect_end = time.time()
+            debug_info.extend(client_debug)
+            debug_info.append(f"  - 接続テスト: {connect_end - connect_start:.3f}秒")
             
-            # クライアント作成
-            client_start = time.time()
-            self._client = KritaXMLRPCClient(host=host, port=port)
-            client_end = time.time()
-            debug_info.append(f"  - クライアント作成: {client_end - client_start:.3f}秒")
+            # 接続後すぐに切断
+            client.disconnect()
             
-            # 接続処理
-            connect_start = time.time()
-            client_debug = []
-            if self._client.connect(client_debug):
-                connect_end = time.time()
-                debug_info.extend(client_debug)
-                debug_info.append(f"  - 接続処理: {connect_end - connect_start:.3f}秒")
-                
-                self._connected = True
-                total_time = time.time() - start_time
-                debug_info.append(f"[接続完了] 合計時間: {total_time:.3f}秒")
-                return True, f"Kritaサーバーに接続しました ({host}:{port})", debug_info
-            else:
-                self._connected = False
-                debug_info.extend(client_debug)
-                total_time = time.time() - start_time
-                debug_info.append(f"[接続失敗] 合計時間: {total_time:.3f}秒")
-                return False, "Kritaサーバーに接続できませんでした", debug_info
-        except KritaConnectionError as e:
-            self._connected = False
             total_time = time.time() - start_time
-            debug_info.append(f"[接続エラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
-            return False, f"接続エラー: {str(e)}", debug_info
-        except Exception as e:
-            self._connected = False
+            debug_info.append(f"[接続テスト完了] 合計時間: {total_time:.3f}秒")
+            return True, f"Kritaサーバーに接続できました ({host}:{port})", debug_info
+        else:
+            debug_info.extend(client_debug)
             total_time = time.time() - start_time
-            debug_info.append(f"[予期しないエラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
-            return False, f"予期しないエラー: {str(e)}", debug_info
-    
-    def disconnect(self) -> str:
-        """
-        Kritaサーバーから切断
-        
-        Returns:
-            str: メッセージ
-        """
-        if self._client:
-            self._client.disconnect()
-        self._client = None
-        self._connected = False
-        return "Kritaサーバーから切断しました"
-    
-    def is_connected(self) -> bool:
-        """接続状態を確認"""
-        if not self._connected or not self._client:
-            return False
-        try:
-            return self._client.is_connected()
-        except Exception as e:
-            # エラーログはloggerに任せる
-            self._connected = False
-            return False
-    
-    def get_client(self) -> KritaXMLRPCClient:
-        """クライアントインスタンスを取得"""
-        if not self.is_connected():
-            raise KritaConnectionError("Kritaサーバーに接続されていません")
-        return self._client
-
-
-# グローバル接続マネージャー
-_connection_manager = KritaConnectionManager()
+            debug_info.append(f"[接続テスト失敗] 合計時間: {total_time:.3f}秒")
+            return False, "Kritaサーバーに接続できませんでした", debug_info
+    except KritaConnectionError as e:
+        total_time = time.time() - start_time
+        debug_info.append(f"[接続エラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
+        return False, f"接続エラー: {str(e)}", debug_info
+    except Exception as e:
+        total_time = time.time() - start_time
+        debug_info.append(f"[予期しないエラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
+        return False, f"予期しないエラー: {str(e)}", debug_info
 
 
 def get_debug_mode(context) -> bool:
@@ -247,18 +216,17 @@ class KRITA_OT_sync_layers(Operator):
         return {'FINISHED'}
 
 
-class KRITA_OT_connect_server(Operator):
-    """Kritaサーバーに接続"""
-    bl_idname = "krita.connect_server"
-    bl_label = "Connect to Krita"
+class KRITA_OT_test_connection(Operator):
+    """Kritaサーバーとの接続を確認"""
+    bl_idname = "krita.test_connection"
+    bl_label = "Test Connection"
     bl_options = {'REGISTER'}
 
     def execute(self, context):
         props = context.scene.krita_transfer_props
         preferences = context.preferences.addons[__name__].preferences
         
-        success, message, debug_info = _connection_manager.connect(props.xmlrpc_host, props.xmlrpc_port)
-        props.is_connected = success
+        success, message, debug_info = test_connection(props.xmlrpc_host, props.xmlrpc_port)
         
         # デバッグモードが有効な場合のみ詳細情報を表示
         if preferences.debug_mode:
@@ -267,26 +235,31 @@ class KRITA_OT_connect_server(Operator):
         
         if success:
             self.report({'INFO'}, message)
+            
+            # 利用可能なメソッドを確認（デバッグモード時）
+            if preferences.debug_mode:
+                try:
+                    client = create_client(props.xmlrpc_host, props.xmlrpc_port)
+                    if client.connect():
+                        try:
+                            methods = client.get_available_methods()
+                            self.report({'INFO'}, f"利用可能なメソッド数: {len(methods)}")
+                            # export_layer_to_pathがあるかチェック
+                            if 'export_layer_to_path' in methods:
+                                self.report({'INFO'}, "✓ export_layer_to_pathメソッドが利用可能")
+                            else:
+                                self.report({'WARNING'}, "✗ export_layer_to_pathメソッドが見つかりません")
+                                self.report({'INFO'}, "利用可能なメソッド:")
+                                for method in sorted(methods):
+                                    if not method.startswith('system.'):
+                                        self.report({'INFO'}, f"  - {method}")
+                        finally:
+                            client.disconnect()
+                except Exception as e:
+                    self.report({'WARNING'}, f"メソッド確認エラー: {str(e)}")
         else:
             self.report({'ERROR'}, message)
             
-        return {'FINISHED'}
-
-
-class KRITA_OT_disconnect_server(Operator):
-    """Kritaサーバーから切断"""
-    bl_idname = "krita.disconnect_server"
-    bl_label = "Disconnect from Krita"
-    bl_options = {'REGISTER'}
-
-    def execute(self, context):
-        props = context.scene.krita_transfer_props
-        
-        message = _connection_manager.disconnect()
-        props.is_connected = False
-        props.krita_layers.clear()
-        
-        self.report({'INFO'}, message)
         return {'FINISHED'}
 
 
@@ -300,8 +273,7 @@ classes = [
     KRITA_OT_import_layers,
     KRITA_OT_export_layers,
     KRITA_OT_sync_layers,
-    KRITA_OT_connect_server,
-    KRITA_OT_disconnect_server,
+    KRITA_OT_test_connection,
 ] + layer_operator_classes + ui_classes
 
 

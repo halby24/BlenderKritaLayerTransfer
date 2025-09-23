@@ -309,34 +309,48 @@ class KritaXMLRPCClient:
         encoded_data = self._call_method('get_image_from_krita')
         return base64.b64decode(encoded_data)
     
-    def get_layer_image(self, layer_id: str) -> bytes:
+    def get_layer_image(self, layer_id: str) -> str:
         """
-        特定レイヤーの画像を取得
+        特定レイヤーの画像パスを取得（一時ディレクトリ使用）
         
         Args:
             layer_id: レイヤーID
             
         Returns:
-            bytes: レイヤー画像のバイナリデータ
+            str: 一時PNG画像のファイルパス
         """
         self._ensure_connected()
-        encoded_data = self._call_method('get_layer_image', layer_id)
-        return base64.b64decode(encoded_data)
+        # PNG画像のファイルパスを受け取る
+        return self._call_method('get_layer_image', layer_id)
+
+    def export_layer_to_path(self, layer_id: str, export_path: str) -> bool:
+        """
+        特定レイヤーを指定パスにエクスポート
+        
+        Args:
+            layer_id: レイヤーID
+            export_path: エクスポート先のファイルパス
+            
+        Returns:
+            bool: エクスポートに成功した場合True
+        """
+        self._ensure_connected()
+        return self._call_method('export_layer_to_path', layer_id, export_path)
     
-    def set_layer_image(self, layer_id: str, image_data: bytes) -> bool:
+    def set_layer_image(self, layer_id: str, image_path: str) -> bool:
         """
         特定レイヤーに画像を設定
         
         Args:
             layer_id: レイヤーID
-            image_data: 画像のバイナリデータ
+            image_path: PNG画像のファイルパス
             
         Returns:
             bool: 設定に成功した場合True
         """
         self._ensure_connected()
-        encoded_data = base64.b64encode(image_data).decode('utf-8')
-        return self._call_method('set_layer_image', layer_id, encoded_data)
+        # PNG画像のファイルパスを送信
+        return self._call_method('set_layer_image', layer_id, image_path)
     
     # ========== ドキュメント操作メソッド ==========
     

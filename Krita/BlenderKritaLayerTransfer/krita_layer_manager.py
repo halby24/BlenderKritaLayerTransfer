@@ -5,8 +5,45 @@ from krita import *
 import logging
 from typing import Any, List, Dict, Optional
 import base64
+import tempfile
+import os
+import shutil
+import atexit
 
 logger = logging.getLogger(__name__)
+
+# プラグイン専用の一時ディレクトリ
+_PLUGIN_TEMP_DIR = None
+
+def _get_plugin_temp_dir():
+    """プラグイン専用の一時ディレクトリを取得（初回時は作成）"""
+    global _PLUGIN_TEMP_DIR
+    if _PLUGIN_TEMP_DIR is None:
+        # プラグイン専用の一時ディレクトリを作成
+        base_temp_dir = tempfile.gettempdir()
+        _PLUGIN_TEMP_DIR = os.path.join(base_temp_dir, "BlenderKritaLayerTransfer").replace('\\', '/')
+        
+        # ディレクトリが存在しない場合は作成
+        if not os.path.exists(_PLUGIN_TEMP_DIR):
+            os.makedirs(_PLUGIN_TEMP_DIR)
+            logger.info(f"Created plugin temp directory: {_PLUGIN_TEMP_DIR}")
+        
+        # プログラム終了時にクリーンアップ関数を登録
+        atexit.register(_cleanup_plugin_temp_dir)
+        
+    return _PLUGIN_TEMP_DIR
+
+def _cleanup_plugin_temp_dir():
+    """プラグイン専用の一時ディレクトリをクリーンアップ"""
+    global _PLUGIN_TEMP_DIR
+    if _PLUGIN_TEMP_DIR and os.path.exists(_PLUGIN_TEMP_DIR):
+        try:
+            shutil.rmtree(_PLUGIN_TEMP_DIR)
+            logger.info(f"Cleaned up plugin temp directory: {_PLUGIN_TEMP_DIR}")
+        except Exception as e:
+            logger.warning(f"Failed to cleanup plugin temp directory {_PLUGIN_TEMP_DIR}: {e}")
+        finally:
+            _PLUGIN_TEMP_DIR = None
 
 
 class KritaLayerManager:
@@ -47,11 +84,11 @@ class KritaLayerManager:
         """ノードを再帰的に収集してレイヤー情報を作成"""
         children = node.childNodes()
         self._log(f"  Checking node: {node.name()}, has {len(children)} children")
-        
+
         for child in children:
             child_type = child.type()
             self._log(f"    Found child: {child.name()} (type: {child_type})")
-            
+
             if child_type == 'paintlayer':  # ペイントレイヤーのみ
                 bounds = child.bounds()
                 # パス作成（グループレイヤーとの区切りはスラッシュ）
@@ -209,9 +246,9 @@ class KritaLayerManager:
         return True
 
     def get_layer_image(self, layer_id: str) -> str:
-        """レイヤーの画像データをbase64で取得"""
+        """レイヤーをPNGファイルにエクスポートし、ファイルパスを返す（一時ディレクトリ使用）"""
         self._log(f"get_layer_image called with layer_id: {layer_id}")
-        
+
         layer = self.get_layer_by_id(layer_id)
         if not layer:
             error_msg = f"Layer not found for ID: {layer_id}"
@@ -219,66 +256,251 @@ class KritaLayerManager:
             raise ValueError(f"Layer not found: {layer_id}")
 
         try:
-            # レイヤーのピクセルデータを取得
+            # プラグイン専用の一時ディレクトリを使用
+            temp_dir = _get_plugin_temp_dir()
+            # ファイル名に使用できない文字を置換
+            safe_layer_id = layer_id.replace('{', '').replace('}', '').replace('-', '_')
+            safe_layer_name = layer.name().replace('\\', '_').replace(':', '_').replace('*', '_').replace('?', '_').replace('"', '_').replace('<', '_').replace('>', '_').replace('|', '_')
+            temp_filename = f"krita_layer_{safe_layer_id}_{hash(safe_layer_name)}.png"
+            temp_path = os.path.join(temp_dir, temp_filename).replace('\\', '/')
+
+            self._log(f"Exporting layer {layer_id} to: {temp_path}")
+
+            # 既存ファイルがあれば削除
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                    self._log(f"Removed existing file: {temp_path}")
+                except Exception as e:
+                    self._log(f"WARNING: Failed to remove existing file {temp_path}: {e}")
+
+            # レイヤーをPNGファイルにエクスポート
+            # まずレイヤーの境界を取得
             bounds = layer.bounds()
             self._log(f"Layer bounds for {layer_id}: x={bounds.x()}, y={bounds.y()}, w={bounds.width()}, h={bounds.height()}")
-            
+
             if bounds.isEmpty():
                 error_msg = f"Layer has empty bounds: {layer_id}"
                 self._log(f"ERROR: {error_msg}")
                 raise ValueError(f"Layer has no bounds: {layer_id}")
 
-            pixel_data = layer.pixelData(bounds.x(), bounds.y(), bounds.width(), bounds.height())
-            if not pixel_data:
-                error_msg = f"Failed to get pixel data from layer: {layer_id}"
+            # 現在のドキュメントを取得して解像度を取得
+            doc = self.get_active_document()
+            if not doc:
+                error_msg = f"No active document"
                 self._log(f"ERROR: {error_msg}")
-                raise ValueError(f"Failed to get pixel data from layer: {layer_id}")
+                raise ValueError(error_msg)
 
-            # base64エンコード
-            encoded_data = base64.b64encode(pixel_data).decode('utf-8')
-            self._log(f"Successfully encoded layer image for {layer_id}, size: {len(encoded_data)} bytes")
-            return encoded_data
+            # バッチモードを有効にしてUIの更新を抑制
+            Krita.instance().setBatchmode(True)
+
+            try:
+                # doc.xRes(), yRes()は既にpixels per pt単位なので直接使用可能
+                xRes = doc.xRes()
+                yRes = doc.yRes()
+
+                # boundsはexportlayersプラグイン同様にレイヤーの境界を使用
+                # ただし、クロップしない場合はQRect()を渡す
+                from PyQt5.QtCore import QRect
+                bounds = QRect()  # 空のQRectはレイヤー全体を意味する
+
+                # InfoObjectを新規作成（exportlayers方式）
+                info_object = InfoObject()
+                info_object.setProperty("compression", 3)  # PNG圧縮レベル
+                info_object.setProperty("alpha", True)  # アルファチャンネルを含む
+
+                self._log(f"Calling layer.save with: path={temp_path}, xRes={xRes}, yRes={yRes}")
+                # layer.saveの戻り値は無視し、ファイルの存在確認で成功判定
+                layer.save(temp_path, xRes, yRes, info_object, bounds)
+            finally:
+                # バッチモードを無効化
+                Krita.instance().setBatchmode(False)
+
+            # ファイルが実際に作成されたかで成功判定
+            if not os.path.exists(temp_path):
+                error_msg = f"Failed to export layer {layer_id} - file not created: {temp_path}"
+                self._log(f"ERROR: {error_msg}")
+                raise ValueError(error_msg)
+
+            file_size = os.path.getsize(temp_path)
+            self._log(f"Successfully exported layer {layer_id} to {temp_path}, size: {file_size} bytes")
+            return temp_path
 
         except Exception as e:
-            self._log(f"ERROR: Failed to get layer image for {layer_id}: {e}")
+            self._log(f"ERROR: Failed to export layer image for {layer_id}: {e}")
             raise
 
-    def set_layer_image(self, layer_id: str, image_data: str) -> bool:
-        """レイヤーに画像データを設定（base64）"""
-        self._log(f"set_layer_image called with layer_id: {layer_id}")
-        
+    def export_layer_to_path(self, layer_id: str, export_path: str) -> bool:
+        """レイヤーを指定されたパスにPNGファイルとしてエクスポート"""
+        self._log(f"export_layer_to_path called with layer_id: {layer_id}, export_path: {export_path}")
+
         layer = self.get_layer_by_id(layer_id)
         if not layer:
             self._log(f"ERROR: Layer not found for ID: {layer_id}")
             return False
 
         try:
-            # base64デコード
-            pixel_data = base64.b64decode(image_data)
-            self._log(f"Decoded image data: {len(pixel_data)} bytes")
-
-            # レイヤーにピクセルデータを設定
-            bounds = layer.bounds()
-            if bounds.isEmpty():
-                # デフォルトサイズを使用
-                bounds = layer.parentNode().bounds() if layer.parentNode() else None
-                if not bounds or bounds.isEmpty():
-                    self._log(f"ERROR: No valid bounds found for layer: {layer_id}")
+            # 出力ディレクトリが存在するか確認し、存在しない場合は作成
+            export_dir = os.path.dirname(export_path)
+            if export_dir and not os.path.exists(export_dir):
+                try:
+                    os.makedirs(export_dir, exist_ok=True)
+                    self._log(f"Created directory: {export_dir}")
+                except Exception as e:
+                    self._log(f"ERROR: Failed to create directory {export_dir}: {e}")
                     return False
 
-            layer.setPixelData(pixel_data, bounds.x(), bounds.y(), bounds.width(), bounds.height())
-            
-            # ビューポート表示を更新
+            self._log(f"Exporting layer {layer_id} to: {export_path}")
+
+            # 既存ファイルがあれば削除
+            if os.path.exists(export_path):
+                try:
+                    os.remove(export_path)
+                    self._log(f"Removed existing file: {export_path}")
+                except Exception as e:
+                    self._log(f"WARNING: Failed to remove existing file {export_path}: {e}")
+
+            # レイヤーの境界を取得
+            bounds = layer.bounds()
+            self._log(f"Layer bounds for {layer_id}: x={bounds.x()}, y={bounds.y()}, w={bounds.width()}, h={bounds.height()}")
+
+            if bounds.isEmpty():
+                self._log(f"ERROR: Layer has empty bounds: {layer_id}")
+                return False
+
+            # 現在のドキュメントを取得して解像度を取得
             doc = self.get_active_document()
+            if not doc:
+                self._log(f"ERROR: No active document")
+                return False
+
+            # バッチモードを有効にしてUIの更新を抑制
+            Krita.instance().setBatchmode(True)
+
+            try:
+                # doc.xRes(), yRes()は既にpixels per pt単位なので直接使用可能
+                xRes = doc.xRes()
+                yRes = doc.yRes()
+
+                # boundsはexportlayersプラグイン同様にレイヤーの境界を使用
+                # ただし、クロップしない場合はQRect()を渡す
+                from PyQt5.QtCore import QRect
+                bounds = QRect()  # 空のQRectはレイヤー全体を意味する
+
+                # InfoObjectを新規作成（exportlayers方式）
+                info_object = InfoObject()
+                info_object.setProperty("compression", 3)  # PNG圧縮レベル
+                info_object.setProperty("alpha", True)  # アルファチャンネルを含む
+
+                self._log(f"Calling layer.save with: path={export_path}, xRes={xRes}, yRes={yRes}")
+                # layer.saveの戻り値は無視し、ファイルの存在確認で成功判定
+                layer.save(export_path, xRes, yRes, info_object, bounds)
+            finally:
+                # バッチモードを無効化
+                Krita.instance().setBatchmode(False)
+
+            # ファイルが実際に作成されたかで成功判定
+            if not os.path.exists(export_path):
+                self._log(f"ERROR: Failed to export layer {layer_id} - file not created: {export_path}")
+                return False
+
+            file_size = os.path.getsize(export_path)
+            self._log(f"Successfully exported layer {layer_id} to {export_path}, size: {file_size} bytes")
+            return True
+
+        except Exception as e:
+            self._log(f"ERROR: Failed to export layer to path for {layer_id}: {e}")
+            return False
+
+    def set_layer_image(self, layer_id: str, image_path: str) -> bool:
+        """PNGファイルからレイヤーに画像データを設定"""
+        self._log(f"set_layer_image called with layer_id: {layer_id}, image_path: {image_path}")
+
+        layer = self.get_layer_by_id(layer_id)
+        if not layer:
+            self._log(f"ERROR: Layer not found for ID: {layer_id}")
+            return False
+
+        try:
+            # ファイルの存在確認
+            if not os.path.exists(image_path):
+                error_msg = f"Image file not found: {image_path}"
+                self._log(f"ERROR: {error_msg}")
+                return False
+
+            file_size = os.path.getsize(image_path)
+            self._log(f"Loading image from: {image_path}, size: {file_size} bytes")
+
+            # 現在のドキュメントを取得
+            doc = self.get_active_document()
+            if not doc:
+                self._log(f"ERROR: No active document")
+                return False
+
+            # 画像を新しいドキュメントとして開く
+            temp_doc = self.krita_instance.openDocument(image_path)
+            if not temp_doc:
+                self._log(f"ERROR: Failed to open image as document: {image_path}")
+                return False
+
+            try:
+                # 開いたドキュメントからピクセルデータを取得
+                source_root = temp_doc.rootNode()
+                source_children = source_root.childNodes()
+
+                if not source_children:
+                    self._log(f"ERROR: No layers found in imported image")
+                    return False
+
+                # 最初のレイヤーからピクセルデータを取得
+                source_layer = source_children[0]
+                source_bounds = source_layer.bounds()
+
+                # ピクセルデータを取得
+                pixel_data = source_layer.pixelData(
+                    source_bounds.x(),
+                    source_bounds.y(),
+                    source_bounds.width(),
+                    source_bounds.height()
+                )
+
+                if not pixel_data:
+                    self._log(f"ERROR: Failed to get pixel data from source image")
+                    return False
+
+                # ターゲットレイヤーの境界を取得
+                target_bounds = layer.bounds()
+
+                # 境界が空の場合はソースの境界を使用
+                if target_bounds.isEmpty():
+                    target_bounds = source_bounds
+                    self._log(f"Using source image bounds: w={source_bounds.width()}, h={source_bounds.height()}")
+
+                # レイヤーにピクセルデータを設定
+                layer.setPixelData(
+                    pixel_data,
+                    target_bounds.x(),
+                    target_bounds.y(),
+                    source_bounds.width(),  # ソースの幅・高さを使用
+                    source_bounds.height()
+                )
+
+                self._log(f"Set pixel data to layer {layer_id}")
+
+            finally:
+                # 一時的に開いたドキュメントを閉じる
+                temp_doc.close()
+
+            # ビューポート表示を更新
             if doc:
                 doc.refreshProjection()
                 self._log(f"Refreshed document projection after setting layer image")
-                
+
                 # Kritaアプリケーション全体の表示を更新
                 self.krita_instance.action('view_refresh').trigger()
                 self._log(f"Triggered view refresh")
-            
-            self._log(f"Successfully set layer image for {layer_id}")
+
+            self._log(f"Successfully set layer image for {layer_id} from {image_path}")
             return True
 
         except Exception as e:

@@ -36,19 +36,14 @@ class VIEW3D_PT_krita_transfer(Panel):
         row.prop(props, "xmlrpc_port", text="Port")
         
         row = box.row(align=True)
-        # シンプルにプロパティベースで接続状態を表示
-        if props.is_connected:
-            row.operator("krita.disconnect_server", text="Disconnect", icon='UNLINKED')
-            row.operator("krita.refresh_layers", text="", icon='FILE_REFRESH')
-        else:
-            row.operator("krita.connect_server", text="Connect", icon='LINKED')
+        row.operator("krita.test_connection", text="Test Connection", icon='LINKED')
+        row.operator("krita.refresh_layers", text="", icon='FILE_REFRESH')
 
-        # 接続状態表示
-        status_row = box.row()
-        if props.is_connected:
-            status_row.label(text="✓ Connected", icon='CHECKMARK')
-        else:
-            status_row.label(text="✗ Disconnected", icon='X')
+        # 画像保存ディレクトリ設定
+        image_box = layout.box()
+        image_box.label(text="Image Export Settings:", icon='FILE_FOLDER')
+        
+        image_box.prop(props, "image_directory", text="Export Directory")
 
         layout.separator()
 
@@ -57,12 +52,7 @@ class VIEW3D_PT_krita_transfer(Panel):
         col.label(text="Layer Operations:")
         
         # Kritaからレイヤー読み込み
-        if props.is_connected:
-            col.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
-        else:
-            load_row = col.row()
-            load_row.enabled = False
-            load_row.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
+        col.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
         
         col.separator()
         col.label(text="Transfer Operations:")
@@ -85,12 +75,9 @@ class VIEW3D_PT_krita_layers(Panel):
         layout = self.layout
         props = context.scene.krita_transfer_props
 
-        if not props.is_connected:
-            layout.label(text="Kritaサーバーに接続してください", icon='INFO')
-            return
-
         if len(props.krita_layers) == 0:
             layout.label(text="レイヤーがありません", icon='INFO')
+            layout.label(text="「Load Layers from Krita」で読み込んでください")
             return
 
         # レイヤー一覧
@@ -150,9 +137,16 @@ class VIEW3D_PT_krita_layers(Panel):
             opacity_row.label(text=f"Opacity: {selected_layer.opacity}%")
             
             # アクションボタン
-            action_row = info_box.row(align=True)
-            action_row.operator("krita.layer_to_image", text="Convert to Blender Image", icon='IMAGE_DATA')
-            action_row.operator("krita.image_to_layer", text="Transfer Image to Krita Layer", icon='EXPORT')
+            action_col = info_box.column(align=True)
+            
+            # ファイルパス参照方式（推奨）
+            filepath_row = action_col.row(align=True)
+            filepath_row.operator("krita.layer_to_image_filepath", text="Export to File Path", icon='FILE_IMAGE')
+            
+            # 従来の一時ファイル方式
+            temp_row = action_col.row(align=True)
+            temp_row.operator("krita.layer_to_image", text="Convert (Temp File)", icon='IMAGE_DATA')
+            temp_row.operator("krita.image_to_layer", text="Transfer to Krita", icon='EXPORT')
 
 
 # UIクラスのリスト（登録用）
