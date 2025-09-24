@@ -583,22 +583,36 @@ class KRITA_OT_preview_image(Operator):
             context.window.workspace = texture_paint_workspace
             self.report({'INFO'}, f"Texture Paintワークスペースに切り替えました")
         
-        # Image Editorエリアを探して画像を設定
+        # すべてのエリアをチェックして画像を設定
+        view3d_found = False
         image_editor_found = False
+        
         for area in context.screen.areas:
-            if area.type == 'IMAGE_EDITOR':
+            # 3D ViewportでTexture Paintモードの場合
+            if area.type == 'VIEW_3D':
+                for space in area.spaces:
+                    if space.type == 'VIEW_3D':
+                        # Tool SettingsのキャンバスImageを設定（Single Imageモード用）
+                        tool_settings = context.tool_settings
+                        if hasattr(tool_settings.image_paint, 'canvas'):
+                            tool_settings.image_paint.canvas = target_image
+                            view3d_found = True
+                        break
+            # Image Editorエリア
+            elif area.type == 'IMAGE_EDITOR':
                 for space in area.spaces:
                     if space.type == 'IMAGE_EDITOR':
                         space.image = target_image
                         image_editor_found = True
                         break
-                if image_editor_found:
-                    break
         
-        if image_editor_found:
+        # 報告メッセージ
+        if view3d_found:
+            self.report({'INFO'}, f"画像 '{target_image.name}' をTexture Paintのキャンバスに設定しました")
+        elif image_editor_found:
             self.report({'INFO'}, f"画像 '{target_image.name}' をImage Editorで表示しました")
         else:
-            self.report({'WARNING'}, "Image Editorが見つかりませんでした")
+            self.report({'INFO'}, f"画像 '{target_image.name}' を選択しました")
             
         return {'FINISHED'}
 
