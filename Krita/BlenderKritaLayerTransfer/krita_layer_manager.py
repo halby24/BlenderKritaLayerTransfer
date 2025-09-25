@@ -413,7 +413,7 @@ class KritaLayerManager:
             return False
 
     def set_layer_image(self, layer_id: str, image_path: str) -> bool:
-        """PNGファイルからレイヤーに画像データを設定"""
+        """PNGファイルからレイヤーに画像データを設定（画像はキャンバスサイズと同じ前提）"""
         self._log(f"set_layer_image called with layer_id: {layer_id}, image_path: {image_path}")
 
         layer = self.get_layer_by_id(layer_id)
@@ -454,38 +454,48 @@ class KritaLayerManager:
 
                 # 最初のレイヤーからピクセルデータを取得
                 source_layer = source_children[0]
-                source_bounds = source_layer.bounds()
+                
+                # 画像がキャンバスサイズと同じであることを前提とする
+                # ドキュメント全体のサイズを使用
+                doc_width = doc.width()
+                doc_height = doc.height()
+                self._log(f"Document size: {doc_width}x{doc_height}")
+                
+                # インポート画像もキャンバスサイズと同じはず
+                temp_doc_width = temp_doc.width()
+                temp_doc_height = temp_doc.height()
+                self._log(f"Import image size: {temp_doc_width}x{temp_doc_height}")
+                
+                if temp_doc_width != doc_width or temp_doc_height != doc_height:
+                    self._log(f"WARNING: Import image size ({temp_doc_width}x{temp_doc_height}) doesn't match document size ({doc_width}x{doc_height})")
 
-                # ピクセルデータを取得
+                # キャンバス全体からピクセルデータを取得（0,0からドキュメントサイズまで）
                 pixel_data = source_layer.pixelData(
-                    source_bounds.x(),
-                    source_bounds.y(),
-                    source_bounds.width(),
-                    source_bounds.height()
+                    0,
+                    0,
+                    temp_doc_width,
+                    temp_doc_height
                 )
 
                 if not pixel_data:
                     self._log(f"ERROR: Failed to get pixel data from source image")
                     return False
 
-                # ターゲットレイヤーの境界を取得
-                target_bounds = layer.bounds()
-
-                # 境界が空の場合はソースの境界を使用
-                if target_bounds.isEmpty():
-                    target_bounds = source_bounds
-                    self._log(f"Using source image bounds: w={source_bounds.width()}, h={source_bounds.height()}")
+                # ターゲットレイヤーの元の境界を取得（レイヤーの描画範囲）
+                original_bounds = layer.bounds()
+                self._log(f"Original layer bounds: x={original_bounds.x()}, y={original_bounds.y()}, w={original_bounds.width()}, h={original_bounds.height()}")
 
                 # レイヤーにピクセルデータを設定
+                # キャンバス全体の座標系で設定（0,0から開始）
                 layer.setPixelData(
                     pixel_data,
-                    target_bounds.x(),
-                    target_bounds.y(),
-                    source_bounds.width(),  # ソースの幅・高さを使用
-                    source_bounds.height()
+                    0,  # x座標は0から
+                    0,  # y座標は0から
+                    temp_doc_width,   # インポート画像の幅
+                    temp_doc_height   # インポート画像の高さ
                 )
 
-                self._log(f"Set pixel data to layer {layer_id}")
+                self._log(f"Set pixel data to layer {layer_id} at (0,0) with size {temp_doc_width}x{temp_doc_height}")
 
             finally:
                 # 一時的に開いたドキュメントを閉じる
