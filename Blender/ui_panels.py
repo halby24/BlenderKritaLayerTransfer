@@ -51,18 +51,140 @@ class VIEW3D_PT_krita_transfer(Panel):
         col = layout.column(align=True)
         col.label(text="Layer Operations:")
         
-        # Kritaからレイヤー読み込み
+        # モード切り替えタブ
+        row = col.row(align=True)
+        row.prop(props, "ui_mode", expand=True)
+        
+        col.separator()
+        
+        # Load Layers from Kritaボタン（両モード共通）
         col.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
+        
+        col.separator()
+        
+        # Simple Modeの内容
+        if props.ui_mode == 'SIMPLE':
+            # Simple Modeの追加機能をここに配置可能
+            pass
+        
+        # Ucupaint Modeの内容
+        elif props.ui_mode == 'UCUPAINT':
+            # Ucupaintモードの機能をここに追加
+            ucupaint_box = col.box()
+            ucupaint_box.label(text="Ucupaint Features:", icon='BRUSH_DATA')
+            
+            # ブラシ設定
+            brush_row = ucupaint_box.row(align=True)
+            brush_row.label(text="Brush Settings:")
+            brush_row.operator("krita.refresh_layers", text="Sync Brushes", icon='BRUSH_DATA')
+            
+            # レイヤー操作
+            layer_row = ucupaint_box.row(align=True)
+            layer_row.label(text="Layer Tools:")
+            layer_row.operator("krita.refresh_layers", text="Auto Layer", icon='AUTO')
+            
+            # ペイントモード
+            paint_row = ucupaint_box.row(align=True)
+            paint_row.label(text="Paint Mode:")
+            paint_row.operator("krita.refresh_layers", text="Start Painting", icon='BRUSH_DATA')
+
+
+class VIEW3D_PT_krita_group_layers(Panel):
+    """Kritaグループレイヤー一覧パネル"""
+    bl_label = "Krita Group Layers"
+    bl_idname = "VIEW3D_PT_krita_group_layers"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Krita Transfer"
+    bl_parent_id = "VIEW3D_PT_krita_transfer"
+    
+    @classmethod
+    def poll(cls, context):
+        """Ucupaint Modeのときだけパネルを表示"""
+        props = context.scene.krita_transfer_props
+        return props.ui_mode == 'UCUPAINT'
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.krita_transfer_props
+
+        # グループレイヤーのみをフィルタリング
+        group_layers = [layer for layer in props.krita_layers if layer.layer_type == 'grouplayer']
+
+        if len(group_layers) == 0:
+            layout.label(text="グループレイヤーがありません", icon='INFO')
+            layout.label(text="「Load Layers from Krita」で読み込んでください")
+            return
+
+        # グループレイヤー一覧
+        box = layout.box()
+        box.label(text=f"Group Layers ({len(group_layers)}):", icon='GROUP')
+
+        for i, layer in enumerate(props.krita_layers):
+            # グループレイヤーのみ表示
+            if layer.layer_type != 'grouplayer':
+                continue
+                
+            row = box.row(align=True)
+            
+            # 選択状態の背景色
+            if props.selected_layer_index == i:
+                row.alert = True
+            
+            # レイヤー選択ボタン
+            select_op = row.operator("krita.select_layer", text="", icon='RADIOBUT_ON' if props.selected_layer_index == i else 'RADIOBUT_OFF')
+            select_op.layer_index = i
+            
+            # 階層レベルに応じたインデント
+            for _ in range(layer.depth):
+                row.label(text="", icon='BLANK1')
+            
+            # グループアイコン
+            row.label(text="", icon='OUTLINER_OB_GROUP_INSTANCE')
+            
+            # グループ名（フルパスから最後の要素のみ）
+            layer_display_name = layer.layer_name.split('/')[-1] if '/' in layer.layer_name else layer.layer_name
+            row.label(text=layer_display_name)
+            
+            # 子要素数を表示（オプション）
+            child_count = sum(1 for l in props.krita_layers if l.layer_name.startswith(layer.layer_name + '/'))
+            if child_count > 0:
+                row.label(text=f"({child_count})")
+        
+        # 選択されたグループレイヤーの情報表示
+        if props.selected_layer_index >= 0 and props.selected_layer_index < len(props.krita_layers):
+            selected_layer = props.krita_layers[props.selected_layer_index]
+            if selected_layer.layer_type == 'grouplayer':
+                # 選択されたグループレイヤーの情報ボックス
+                info_box = layout.box()
+                info_box.label(text="Selected Group:", icon='GROUP')
+                
+                info_row = info_box.row()
+                info_row.label(text=f"Name: {selected_layer.layer_name}")
+                
+                id_row = info_box.row()
+                id_row.label(text=f"ID: {selected_layer.layer_id}")
+                
+                # グループ操作ボタン
+                action_row = info_box.row(align=True)
+                action_row.operator("krita.layer_to_image", text="Export Group", icon='EXPORT')
+                action_row.operator("krita.refresh_layers", text="Refresh", icon='FILE_REFRESH')
 
 
 class VIEW3D_PT_krita_layers(Panel):
     """Kritaレイヤー一覧パネル"""
-    bl_label = "Krita Layers"
+    bl_label = "Krita Simple Layers"
     bl_idname = "VIEW3D_PT_krita_layers"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Krita Transfer"
     bl_parent_id = "VIEW3D_PT_krita_transfer"
+    
+    @classmethod
+    def poll(cls, context):
+        """Simple Modeのときだけパネルを表示"""
+        props = context.scene.krita_transfer_props
+        return props.ui_mode == 'SIMPLE'
 
     def draw(self, context):
         layout = self.layout
@@ -129,4 +251,5 @@ class VIEW3D_PT_krita_layers(Panel):
 ui_classes = [
     VIEW3D_PT_krita_transfer,
     VIEW3D_PT_krita_layers,
+    VIEW3D_PT_krita_group_layers,
 ]

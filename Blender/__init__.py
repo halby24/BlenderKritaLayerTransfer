@@ -101,6 +101,17 @@ class KritaTransferProperties(PropertyGroup):
     # Kritaレイヤー一覧
     krita_layers: CollectionProperty(type=KritaLayerItem)
     selected_layer_index: IntProperty(default=-1)
+    
+    # UIモード切り替え
+    ui_mode: EnumProperty(
+        name="UI Mode",
+        description="UIモードの選択",
+        items=[
+            ('SIMPLE', "Simple Mode", "シンプルモード"),
+            ('UCUPAINT', "Ucupaint Mode", "Ucupaintモード")
+        ],
+        default='SIMPLE'
+    )
 
 
 

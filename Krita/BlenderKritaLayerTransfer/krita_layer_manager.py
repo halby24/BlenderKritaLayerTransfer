@@ -63,9 +63,107 @@ class KritaLayerManager:
         """アクティブなドキュメントを取得"""
         return self.krita_instance.activeDocument()
 
-    def get_layers(self) -> List[Dict[str, Any]]:
-        """全レイヤーのリストを取得"""
+    def get_layers(self) -> Dict[str, Any]:
+        """階層構造を保持したレイヤー情報を取得"""
         self._log("get_layers called")
+        doc = self.get_active_document()
+        if not doc:
+            self._log("No active document found")
+            return {'layers': [], 'total_count': 0}
+
+        root_node = doc.rootNode()
+        self._log(f"Root node found: {root_node.name() if root_node else 'None'}")
+        
+        # 階層構造でレイヤーを収集
+        layers_data = self._collect_layers_hierarchical(root_node)
+        total_count = self._count_total_layers(layers_data['layers'])
+        
+        result = {
+            'layers': layers_data['layers'],
+            'total_count': total_count,
+            'document_info': {
+                'name': doc.name(),
+                'width': doc.width(),
+                'height': doc.height()
+            }
+        }
+        
+        self._log(f"Collected hierarchical layer structure with {total_count} total layers")
+        return result
+
+    def _collect_layers_hierarchical(self, node, depth=0) -> Dict[str, Any]:
+        """階層構造を保持してレイヤー情報を収集"""
+        children = node.childNodes()
+        layers = []
+        
+        self._log(f"  Checking node: {node.name()}, has {len(children)} children at depth {depth}")
+
+        for child in children:
+            child_type = child.type()
+            self._log(f"    Found child: {child.name()} (type: {child_type})")
+
+            if child_type == 'paintlayer':
+                # ペイントレイヤーの情報を作成
+                bounds = child.bounds()
+                layer_info = {
+                    'id': child.uniqueId().toString(),
+                    'name': child.name(),
+                    'type': 'paintlayer',
+                    'visible': child.visible(),
+                    'opacity': child.opacity(),
+                    'blend_mode': child.blendingMode(),
+                    'x': bounds.x(),
+                    'y': bounds.y(),
+                    'width': bounds.width(),
+                    'height': bounds.height(),
+                    'locked': child.locked(),
+                    'pinned': child.pinToTimeline() if hasattr(child, 'pinToTimeline') else False,
+                    'depth': depth
+                }
+                layers.append(layer_info)
+                self._log(f"    Added paint layer: {child.name()} (ID: {child.uniqueId().toString()})")
+                
+            elif child_type == 'grouplayer':
+                # グループレイヤーの情報を作成
+                bounds = child.bounds()
+                group_info = {
+                    'id': child.uniqueId().toString(),
+                    'name': child.name(),
+                    'type': 'grouplayer',
+                    'visible': child.visible(),
+                    'opacity': child.opacity(),
+                    'blend_mode': child.blendingMode(),
+                    'x': bounds.x(),
+                    'y': bounds.y(),
+                    'width': bounds.width(),
+                    'height': bounds.height(),
+                    'locked': child.locked(),
+                    'pinned': child.pinToTimeline() if hasattr(child, 'pinToTimeline') else False,
+                    'depth': depth,
+                    'children': []
+                }
+                
+                # 子レイヤーを再帰的に収集
+                child_data = self._collect_layers_hierarchical(child, depth + 1)
+                group_info['children'] = child_data['layers']
+                
+                layers.append(group_info)
+                self._log(f"    Added group layer: {child.name()} with {len(group_info['children'])} children")
+
+        return {'layers': layers}
+
+    def _count_total_layers(self, layers) -> int:
+        """階層構造内の全レイヤー数をカウント"""
+        count = 0
+        for layer in layers:
+            count += 1
+            if layer.get('type') == 'grouplayer' and 'children' in layer:
+                count += self._count_total_layers(layer['children'])
+        return count
+
+    def get_layers_flat(self) -> List[Dict[str, Any]]:
+        """互換性のためのフラットなレイヤーリストを取得（旧形式）"""
+        self._log("get_layers_flat called for backward compatibility")
         doc = self.get_active_document()
         if not doc:
             self._log("No active document found")
@@ -79,6 +177,25 @@ class KritaLayerManager:
         for layer in layers:
             self._log(f"  - {layer['name']} (ID: {layer['id']})")
         return layers
+
+    def _flatten_hierarchy(self, layers, flat_list=None, parent_path="") -> List[Dict[str, Any]]:
+        """階層構造をフラットなリストに変換"""
+        if flat_list is None:
+            flat_list = []
+            
+        for layer in layers:
+            if layer['type'] == 'paintlayer':
+                # ペイントレイヤーの場合はフラットリストに追加
+                layer_copy = layer.copy()
+                layer_copy['name'] = parent_path + ("/" if parent_path else "") + layer['name']
+                flat_list.append(layer_copy)
+            elif layer['type'] == 'grouplayer':
+                # グループレイヤーの場合は子を再帰的に処理
+                group_path = parent_path + ("/" if parent_path else "") + layer['name']
+                if 'children' in layer:
+                    self._flatten_hierarchy(layer['children'], flat_list, group_path)
+                    
+        return flat_list
 
     def _collect_layers(self, node, layers, depth=0, parent_path=""):
         """ノードを再帰的に収集してレイヤー情報を作成"""
@@ -521,6 +638,78 @@ class KritaLayerManager:
             self._log(f"ERROR: Failed to set layer image for {layer_id}: {e}")
             logger.error(f"Failed to set layer image: {e}")
             return False
+
+    def get_group_layer_info(self, layer_id: str) -> Dict[str, Any]:
+        """グループレイヤーの詳細情報を取得"""
+        layer = self.get_layer_by_id(layer_id)
+        if not layer or layer.type() != 'grouplayer':
+            return {}
+
+        bounds = layer.bounds()
+        child_count = len(layer.childNodes())
+        
+        return {
+            'id': layer.uniqueId().toString(),
+            'name': layer.name(),
+            'visible': layer.visible(),
+            'opacity': layer.opacity(),
+            'type': layer.type(),
+            'blend_mode': layer.blendingMode(),
+            'x': bounds.x(),
+            'y': bounds.y(),
+            'width': bounds.width(),
+            'height': bounds.height(),
+            'locked': layer.locked(),
+            'child_count': child_count,
+            'expanded': True,  # Kritaでは展開状態を直接取得できないためデフォルト値
+            'color_label': layer.colorLabel() if hasattr(layer, 'colorLabel') else 0,
+            'position_in_parent': layer.index() if hasattr(layer, 'index') else 0
+        }
+
+    def create_group_layer(self, name: str, parent_id: str = None) -> str:
+        """新しいグループレイヤーを作成"""
+        doc = self.get_active_document()
+        if not doc:
+            return ""
+
+        # グループレイヤーを作成
+        group_layer = doc.createGroupLayer(name)
+        if not group_layer:
+            return ""
+
+        # 親レイヤーまたはルートノードに追加
+        if parent_id:
+            parent = self.get_layer_by_id(parent_id)
+            if parent and parent.type() == 'grouplayer':
+                parent.addChildNode(group_layer, None)
+            else:
+                return ""  # 親が見つからないかグループレイヤーでない
+        else:
+            # ルートノードに追加
+            root_node = doc.rootNode()
+            root_node.addChildNode(group_layer, None)
+
+        return group_layer.uniqueId().toString()
+
+    def move_layer_to_group(self, layer_id: str, target_group_id: str) -> bool:
+        """レイヤーをグループに移動"""
+        layer = self.get_layer_by_id(layer_id)
+        target_group = self.get_layer_by_id(target_group_id)
+        
+        if not layer or not target_group:
+            return False
+            
+        if target_group.type() != 'grouplayer':
+            return False
+
+        # 現在の親から削除
+        current_parent = layer.parentNode()
+        if current_parent:
+            current_parent.removeChildNode(layer)
+
+        # ターゲットグループに追加
+        target_group.addChildNode(layer, None)
+        return True
 
     def get_document_info(self) -> Dict[str, Any]:
         """現在のドキュメント情報を取得"""

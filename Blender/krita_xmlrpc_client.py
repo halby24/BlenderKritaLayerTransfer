@@ -162,12 +162,12 @@ class KritaXMLRPCClient:
     
     # ========== レイヤー操作メソッド ==========
     
-    def get_layers(self) -> List[Dict[str, Any]]:
+    def get_layers(self) -> Dict[str, Any]:
         """
-        全レイヤーのリストを取得
+        階層構造を保持したレイヤー情報を取得
         
         Returns:
-            List[Dict]: レイヤー情報のリスト
+            Dict[str, Any]: 階層構造のレイヤー情報
         """
         self._ensure_connected()
         result = self._call_method('get_layers')
@@ -176,12 +176,25 @@ class KritaXMLRPCClient:
         logger.debug(f"get_layers result type: {type(result)}")
         logger.debug(f"get_layers result: {result}")
         
-        # 結果が期待される形式か確認
-        if not isinstance(result, list):
-            logger.error(f"Expected list, got {type(result)}: {result}")
-            return []
-        
-        return result
+        # 新しいデータ構造（辞書形式）を期待
+        if isinstance(result, dict):
+            # 新しい階層構造のデータ形式
+            return result
+        elif isinstance(result, list):
+            # 旧形式（互換性のため）- フラットなリストを新しい形式に変換
+            logger.warning("Received old format (list), converting to new format")
+            return {
+                'layers': result,
+                'total_count': len(result),
+                'document_info': {}
+            }
+        else:
+            logger.error(f"Unexpected data format: {type(result)}: {result}")
+            return {
+                'layers': [],
+                'total_count': 0,
+                'document_info': {}
+            }
     
     def get_layer_info(self, layer_id: str) -> Dict[str, Any]:
         """

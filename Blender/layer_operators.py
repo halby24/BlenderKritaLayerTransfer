@@ -34,6 +34,134 @@ def get_debug_mode(context) -> bool:
     return _get_debug_mode(context)
 
 
+def _flatten_layer_structure(layers_list, krita_layers_collection, depth=0, parent_path=""):
+    """
+    階層構造のレイヤーデータをフラットなリストに変換
+    
+    Args:
+        layers_list: Kritaからの階層レイヤーデータ
+        krita_layers_collection: Blenderのレイヤーコレクション
+        depth: 現在の階層の深さ
+        parent_path: 親の階層パス
+        
+    Returns:
+        int: 追加されたレイヤー数
+    """
+    total_count = 0
+    
+    for layer_data in layers_list:
+        # デバッグ用ログ
+        print(f"Processing layer at depth {depth}: {layer_data.get('name', 'Unknown')}")
+        print(f"Layer data: {layer_data}")
+        
+        # データが辞書でない場合はスキップ
+        if not isinstance(layer_data, dict):
+            print(f"Skipping non-dict layer data: {layer_data}")
+            continue
+        
+        layer_item = krita_layers_collection.add()
+        
+        # 基本情報の設定
+        layer_id = layer_data.get('id', '')
+        if not isinstance(layer_id, str):
+            layer_id = str(layer_id) if layer_id is not None else ''
+        layer_item.layer_id = layer_id
+        
+        # 階層パスを含むレイヤー名を構築
+        layer_name = layer_data.get('name', '')
+        if not isinstance(layer_name, str):
+            layer_name = str(layer_name) if layer_name is not None else ''
+        
+        if parent_path:
+            full_path = f"{parent_path}/{layer_name}"
+        else:
+            full_path = layer_name
+        layer_item.layer_name = full_path
+        
+        # その他のプロパティ設定
+        visible = layer_data.get('visible', True)
+        if not isinstance(visible, bool):
+            visible = bool(visible) if visible is not None else True
+        layer_item.visible = visible
+        
+        # 不透明度の変換（0-255 → 0-100）
+        opacity = layer_data.get('opacity', 255)
+        if not isinstance(opacity, (int, float)):
+            opacity = 255
+        if opacity > 100:  # 255スケールの場合
+            opacity = int(opacity * 100 / 255)
+        layer_item.opacity = max(0, min(100, int(opacity)))
+        
+        # サイズ情報
+        width = layer_data.get('width', 0)
+        if not isinstance(width, (int, float)):
+            width = 0
+        layer_item.width = int(width)
+        
+        height = layer_data.get('height', 0)
+        if not isinstance(height, (int, float)):
+            height = 0
+        layer_item.height = int(height)
+        
+        # ブレンドモード
+        blend_mode = layer_data.get('blend_mode', 'normal')
+        if not isinstance(blend_mode, str):
+            blend_mode = str(blend_mode) if blend_mode is not None else 'normal'
+        layer_item.blend_mode = blend_mode
+        
+        # レイヤータイプ
+        layer_type = layer_data.get('type', 'paintlayer')
+        if not isinstance(layer_type, str):
+            layer_type = str(layer_type) if layer_type is not None else 'paintlayer'
+        layer_item.layer_type = layer_type
+        
+        # 深度
+        layer_item.depth = depth
+        
+        # その他のプロパティ
+        locked = layer_data.get('locked', False)
+        if not isinstance(locked, bool):
+            locked = bool(locked) if locked is not None else False
+        layer_item.locked = locked
+        
+        pinned = layer_data.get('pinned', False)
+        if not isinstance(pinned, bool):
+            pinned = bool(pinned) if pinned is not None else False
+        layer_item.pinned = pinned
+        
+        x = layer_data.get('x', 0)
+        if not isinstance(x, (int, float)):
+            x = 0
+        layer_item.x = int(x)
+        
+        y = layer_data.get('y', 0)
+        if not isinstance(y, (int, float)):
+            y = 0
+        layer_item.y = int(y)
+        
+        # 色ラベルとマスク情報（新しいデータ構造では未定義の場合はデフォルト値）
+        layer_item.color_label = 0
+        layer_item.has_mask = False
+        layer_item.position_in_parent = 0
+        
+        total_count += 1
+        
+        # グループレイヤーの場合、子レイヤーを再帰的に処理
+        if layer_type == 'grouplayer' and 'children' in layer_data:
+            children = layer_data['children']
+            if isinstance(children, list):
+                child_count = _flatten_layer_structure(
+                    children, 
+                    krita_layers_collection, 
+                    depth + 1, 
+                    full_path
+                )
+                total_count += child_count
+                print(f"Added group layer '{full_path}' with {child_count} children")
+    
+    return total_count
+
+
 def update_layer_data(context):
     """
     Kritaからレイヤー情報を取得してプロパティを更新
@@ -52,117 +180,28 @@ def update_layer_data(context):
             return False, "Kritaサーバーに接続できません", 0
         
         try:
-            layers = client.get_layers()
+            layer_data = client.get_layers()
         finally:
             client.disconnect()
         
-        # データの妥当性チェック
-        if not isinstance(layers, list):
-            return False, f"サーバーから無効なデータ形式を受信: {type(layers)}", 0
+        # 新しいデータ構造の妥当性チェック
+        if not isinstance(layer_data, dict):
+            return False, f"サーバーから無効なデータ形式を受信: {type(layer_data)}", 0
+        
+        if 'layers' not in layer_data:
+            return False, "レイヤーデータに'layers'フィールドがありません", 0
+        
+        layers_list = layer_data['layers']
+        if not isinstance(layers_list, list):
+            return False, f"'layers'フィールドがリストではありません: {type(layers_list)}", 0
         
         # 既存のレイヤー情報をクリア
         props.krita_layers.clear()
         
-        # 新しいレイヤー情報を追加
-        for layer_data in layers:
-            # デバッグ用ログ
-            print(f"Layer data type: {type(layer_data)}")
-            print(f"Layer data: {layer_data}")
-            
-            # データが辞書でない場合はスキップ
-            if not isinstance(layer_data, dict):
-                print(f"Skipping non-dict layer data: {layer_data}")
-                continue
-            
-            layer_item = props.krita_layers.add()
-            
-            # 安全な値の取得とタイプチェック
-            layer_id = layer_data.get('id', '')
-            if not isinstance(layer_id, str):
-                layer_id = str(layer_id) if layer_id is not None else ''
-            layer_item.layer_id = layer_id
-            
-            layer_name = layer_data.get('name', '')
-            if not isinstance(layer_name, str):
-                layer_name = str(layer_name) if layer_name is not None else ''
-            layer_item.layer_name = layer_name
-            
-            visible = layer_data.get('visible', True)
-            if not isinstance(visible, bool):
-                visible = bool(visible) if visible is not None else True
-            layer_item.visible = visible
-            
-            # 不透明度の変換（0-255 → 0-100）
-            opacity = layer_data.get('opacity', 255)
-            if not isinstance(opacity, (int, float)):
-                opacity = 255
-            if opacity > 100:  # 255スケールの場合
-                opacity = int(opacity * 100 / 255)
-            layer_item.opacity = max(0, min(100, int(opacity)))
-            
-            # サイズ情報の安全な取得
-            width = layer_data.get('width', 0)
-            if not isinstance(width, (int, float)):
-                width = 0
-            layer_item.width = int(width)
-            
-            height = layer_data.get('height', 0)
-            if not isinstance(height, (int, float)):
-                height = 0
-            layer_item.height = int(height)
-            
-            blend_mode = layer_data.get('blend_mode', 'normal')
-            if not isinstance(blend_mode, str):
-                blend_mode = str(blend_mode) if blend_mode is not None else 'normal'
-            layer_item.blend_mode = blend_mode
-            
-            # 新しいフィールドの安全な設定
-            layer_type = layer_data.get('type', 'paintlayer')
-            if not isinstance(layer_type, str):
-                layer_type = str(layer_type) if layer_type is not None else 'paintlayer'
-            layer_item.layer_type = layer_type
-            
-            depth = layer_data.get('depth', 0)
-            if not isinstance(depth, (int, float)):
-                depth = 0
-            layer_item.depth = max(0, int(depth))
-            
-            locked = layer_data.get('locked', False)
-            if not isinstance(locked, bool):
-                locked = bool(locked) if locked is not None else False
-            layer_item.locked = locked
-            
-            pinned = layer_data.get('pinned', False)
-            if not isinstance(pinned, bool):
-                pinned = bool(pinned) if pinned is not None else False
-            layer_item.pinned = pinned
-            
-            x = layer_data.get('x', 0)
-            if not isinstance(x, (int, float)):
-                x = 0
-            layer_item.x = int(x)
-            
-            y = layer_data.get('y', 0)
-            if not isinstance(y, (int, float)):
-                y = 0
-            layer_item.y = int(y)
-            
-            color_label = layer_data.get('color_label', 0)
-            if not isinstance(color_label, (int, float)):
-                color_label = 0
-            layer_item.color_label = max(0, min(255, int(color_label)))
-            
-            position_in_parent = layer_data.get('position_in_parent', 0)
-            if not isinstance(position_in_parent, (int, float)):
-                position_in_parent = 0
-            layer_item.position_in_parent = int(position_in_parent)
-            
-            has_mask = layer_data.get('has_mask', False)
-            if not isinstance(has_mask, bool):
-                has_mask = bool(has_mask) if has_mask is not None else False
-            layer_item.has_mask = has_mask
+        # 階層構造をフラットに変換してレイヤー情報を追加
+        total_layers = _flatten_layer_structure(layers_list, props.krita_layers)
         
-        return True, f"{len(layers)}個のレイヤーを取得しました", len(layers)
+        return True, f"{total_layers}個のレイヤーを取得しました", total_layers
         
     except KritaConnectionError:
         return False, "Kritaサーバーに接続されていません", 0
@@ -193,6 +232,35 @@ class KRITA_OT_refresh_layers(Operator):
         
         if success:
             self.report({'INFO'}, message)
+            
+            # UIを強制的に更新
+            for area in context.screen.areas:
+                if area.type == 'VIEW_3D':
+                    area.tag_redraw()
+            
+            # デバッグ情報を表示
+            props = context.scene.krita_transfer_props
+            debug_mode = get_debug_mode(context)
+            
+            if debug_mode:
+                # レイヤータイプの統計を出力
+                layer_types = {}
+                group_count = 0
+                for layer in props.krita_layers:
+                    layer_type = layer.layer_type
+                    layer_types[layer_type] = layer_types.get(layer_type, 0) + 1
+                    if layer_type == 'grouplayer':
+                        group_count += 1
+                        self.report({'INFO'}, f"グループレイヤー: {layer.layer_name} (depth: {layer.depth})")
+                
+                self.report({'INFO'}, f"レイヤータイプ統計: {layer_types}")
+                self.report({'INFO'}, f"グループレイヤー数: {group_count}")
+            else:
+                # デバッグモードでなくても基本情報は表示
+                props = context.scene.krita_transfer_props
+                group_count = sum(1 for layer in props.krita_layers if layer.layer_type == 'grouplayer')
+                if group_count > 0:
+                    self.report({'INFO'}, f"グループレイヤー {group_count} 個を検出")
         else:
             self.report({'ERROR'}, message)
             
