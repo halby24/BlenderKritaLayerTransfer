@@ -19,6 +19,7 @@ from .external_addon_utils import get_ucupaint_importer, find_active_yp_node, Ex
 import base64
 import numpy as np
 import os
+import tempfile
 
 
 def get_client(context):
@@ -952,6 +953,162 @@ class KRITA_OT_import_group_layers(Operator):
             return None
 
 
+class KRITA_OT_export_active_group(Operator):
+    """アクティブグループの画像をKritaに送信"""
+    bl_idname = "krita.export_active_group"
+    bl_label = "Export Active Group to Krita"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        # アクティブグループがあるかチェック
+        if not props.active_group_id:
+            self.report({'WARNING'}, "アクティブグループが設定されていません")
+            return {'CANCELLED'}
+        
+        print(f"🚀 アクティブグループの画像をKritaに送信開始: '{props.active_group_name}'")
+        
+        try:
+            # KritaレイヤーIDで管理されている画像を検索
+            active_group_images = self._find_active_group_images(props.active_group_id)
+            
+            if not active_group_images:
+                self.report({'WARNING'}, f"アクティブグループ '{props.active_group_name}' に対応する画像が見つかりません")
+                return {'CANCELLED'}
+            
+            print(f"📋 送信対象画像数: {len(active_group_images)}")
+            
+            # Kritaサーバーに接続
+            from .krita_xmlrpc_client import KritaXMLRPCClient, KritaConnectionError, KritaServerError
+            client = KritaXMLRPCClient(host=props.xmlrpc_host, port=props.xmlrpc_port)
+            
+            if not client.connect():
+                self.report({'ERROR'}, "Kritaサーバーに接続できませんでした")
+                return {'CANCELLED'}
+            
+            try:
+                success_count = 0
+                fail_count = 0
+                
+                for image in active_group_images:
+                    try:
+                        if self._export_image_to_krita(client, image):
+                            success_count += 1
+                            print(f"✅ 送信成功: '{image.name}'")
+                        else:
+                            fail_count += 1
+                            print(f"❌ 送信失敗: '{image.name}'")
+                    except Exception as e:
+                        fail_count += 1
+                        print(f"❌ 送信エラー: '{image.name}' - {str(e)}")
+                
+                # 結果レポート
+                if success_count > 0:
+                    self.report({'INFO'}, f"画像送信完了: 成功 {success_count}件, 失敗 {fail_count}件")
+                else:
+                    self.report({'WARNING'}, f"すべての画像送信に失敗しました (失敗 {fail_count}件)")
+                
+                return {'FINISHED'}
+                
+            finally:
+                client.disconnect()
+                
+        except Exception as e:
+            print(f"❌ アクティブグループ送信エラー: {str(e)}")
+            self.report({'ERROR'}, f"送信処理エラー: {str(e)}")
+            return {'CANCELLED'}
+    
+    def _find_active_group_images(self, active_group_id):
+        """アクティブグループに属する画像を検索"""
+        active_images = []
+        
+        for image in bpy.data.images:
+            # KritaレイヤーIDが設定されている画像のみ
+            if hasattr(image, 'get') and image.get('krita_layer_id'):
+                krita_layer_id = image.get('krita_layer_id')
+                krita_layer_path = image.get('krita_layer_path', '')
+                
+                # レイヤーパスからグループに属するかチェック
+                if self._is_layer_in_group(krita_layer_path, active_group_id):
+                    active_images.append(image)
+                    print(f"📁 アクティブグループ画像発見: '{image.name}' (ID: {krita_layer_id})")
+        
+        return active_images
+    
+    def _is_layer_in_group(self, layer_path, group_id):
+        """レイヤーが指定したグループに属するかチェック"""
+        # 現在のプロパティのグループパスと比較
+        props = bpy.context.scene.krita_transfer_props
+        active_group_path = props.active_group_path
+        
+        if not active_group_path:
+            return False
+        
+        # レイヤーパスがアクティブグループパス配下にあるかチェック
+        return layer_path.startswith(active_group_path + '/')
+    
+    def _export_image_to_krita(self, client, image):
+        """単一画像をKritaに送信"""
+        try:
+            krita_layer_id = image.get('krita_layer_id')
+            if not krita_layer_id:
+                print(f"⚠️ KritaレイヤーIDなし: '{image.name}'")
+                return False
+            
+            print(f"📤 Kritaに画像送信中: '{image.name}' -> レイヤーID {krita_layer_id}")
+            
+            # 画像を一時ファイルとして保存
+            temp_path = self._save_image_to_temp(image)
+            if not temp_path:
+                return False
+            
+            try:
+                # Krita側のレイヤーに画像を更新
+                result = client.set_layer_image(krita_layer_id, temp_path)
+                
+                if result:
+                    print(f"✅ Krita更新成功: レイヤーID {krita_layer_id}")
+                    return True
+                else:
+                    print(f"❌ Krita更新失敗: レイヤーID {krita_layer_id}")
+                    return False
+                    
+            finally:
+                # 一時ファイルを削除
+                try:
+                    os.remove(temp_path)
+                except:
+                    pass
+                    
+        except Exception as e:
+            print(f"❌ 画像送信エラー: '{image.name}' - {str(e)}")
+            return False
+    
+    def _save_image_to_temp(self, image):
+        """画像を一時ファイルとして保存"""
+        try:
+            # 一時ディレクトリに保存
+            temp_dir = tempfile.gettempdir()
+            safe_name = "".join(c for c in image.name if c.isalnum() or c in (' ', '_', '-')).rstrip()
+            temp_filename = f"blender_export_{safe_name}_{hash(image.name) % 10000}.png"
+            temp_path = os.path.join(temp_dir, temp_filename)
+            
+            # Blenderの画像保存
+            image.save_render(temp_path)
+            
+            if os.path.exists(temp_path):
+                print(f"💾 一時ファイル保存成功: {temp_path}")
+                return temp_path
+            else:
+                print(f"❌ 一時ファイル保存失敗: {temp_path}")
+                return None
+                
+        except Exception as e:
+            print(f"❌ 一時ファイル保存エラー: {str(e)}")
+            return None
+
+
 # レイヤー操作関連のクラスリスト（登録用）
 layer_operator_classes = [
     KRITA_OT_refresh_layers,
@@ -962,4 +1119,5 @@ layer_operator_classes = [
     KRITA_OT_select_layer,
     KRITA_OT_preview_image,
     KRITA_OT_import_group_layers,
+    KRITA_OT_export_active_group,
 ]

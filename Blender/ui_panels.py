@@ -69,6 +69,24 @@ class VIEW3D_PT_krita_transfer(Panel):
         
         # Ucupaint Modeの内容
         elif props.ui_mode == 'UCUPAINT':
+            # アクティブグループ状態表示
+            if props.active_group_id:
+                active_box = col.box()
+                active_box.label(text="Active Group:", icon='GROUP')
+                
+                group_row = active_box.row()
+                group_row.label(text=f"Name: {props.active_group_name}")
+                
+                # アクティブグループの画像数表示
+                active_images_count = self._count_active_group_images(props.active_group_id, props.active_group_path)
+                count_row = active_box.row()
+                count_row.label(text=f"Images: {active_images_count}")
+                
+                # エクスポートボタン
+                if active_images_count > 0:
+                    export_row = active_box.row(align=True)
+                    export_row.operator("krita.export_active_group", text="Export to Krita", icon='EXPORT')
+            
             # Ucupaintモードの機能をここに追加
             ucupaint_box = col.box()
             ucupaint_box.label(text="Ucupaint Features:", icon='BRUSH_DATA')
@@ -87,6 +105,16 @@ class VIEW3D_PT_krita_transfer(Panel):
             paint_row = ucupaint_box.row(align=True)
             paint_row.label(text="Paint Mode:")
             paint_row.operator("krita.refresh_layers", text="Start Painting", icon='BRUSH_DATA')
+    
+    def _count_active_group_images(self, active_group_id, active_group_path):
+        """アクティブグループに属する画像数をカウント"""
+        count = 0
+        for image in bpy.data.images:
+            if hasattr(image, 'get') and image.get('krita_layer_id'):
+                krita_layer_path = image.get('krita_layer_path', '')
+                if active_group_path and krita_layer_path.startswith(active_group_path + '/'):
+                    count += 1
+        return count
 
 
 class VIEW3D_PT_krita_group_layers(Panel):
@@ -169,6 +197,12 @@ class VIEW3D_PT_krita_group_layers(Panel):
                 action_row = info_box.row(align=True)
                 action_row.operator("krita.import_group_layers", text="Import Layers", icon='IMPORT')
                 action_row.operator("krita.refresh_layers", text="Refresh", icon='FILE_REFRESH')
+                
+                # エクスポートボタン（アクティブグループがある場合）
+                props = context.scene.krita_transfer_props
+                if props.active_group_id:
+                    export_row = info_box.row(align=True)
+                    export_row.operator("krita.export_active_group", text="Export to Krita", icon='EXPORT')
 
 
 class VIEW3D_PT_krita_layers(Panel):
