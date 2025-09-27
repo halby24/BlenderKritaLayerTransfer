@@ -105,6 +105,23 @@ class VIEW3D_PT_krita_transfer(Panel):
             paint_row = ucupaint_box.row(align=True)
             paint_row.label(text="Paint Mode:")
             paint_row.operator("krita.refresh_layers", text="Start Painting", icon='BRUSH_DATA')
+            
+            # ユーティリティ機能
+            col.separator()
+            utility_box = col.box()
+            utility_box.label(text="Utilities:", icon='TOOL_SETTINGS')
+            
+            # 自動クリーンアップ設定
+            auto_cleanup_row = utility_box.row()
+            auto_cleanup_row.prop(props, "auto_cleanup_on_group_change", text="Auto Cleanup on Group Change")
+            
+            # クリーンアップボタン
+            cleanup_row = utility_box.row(align=True)
+            cleanup_row.operator("krita.cleanup_ucupaint_layers", text="Cleanup All Layers", icon='TRASH')
+            
+            # デバッグボタン
+            debug_row = utility_box.row(align=True)
+            debug_row.operator("krita.debug_ucupaint_structure", text="Debug Ucupaint Structure", icon='CONSOLE')
     
     def _count_active_group_images(self, active_group_id, active_group_path):
         """アクティブグループに属する画像数をカウント"""

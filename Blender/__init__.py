@@ -132,6 +132,13 @@ class KritaTransferProperties(PropertyGroup):
         description="最後にインポートしたアクティブグループの階層パス",
         default=""
     )
+    
+    # 自動クリーンアップ設定
+    auto_cleanup_on_group_change: BoolProperty(
+        name="Auto Cleanup on Group Change",
+        description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
+        default=True
+    )
 
 
 
