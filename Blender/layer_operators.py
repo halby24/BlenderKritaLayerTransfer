@@ -993,8 +993,14 @@ class KRITA_OT_import_group_layers(Operator):
         
         print(f"✅ 第1フェーズ完了: {imported_count}個のレイヤー作成")
         
-        # 第2フェーズ: 親子関係を設定（全レイヤー作成後に実行）
-        print(f"🔗 第2フェーズ: 親子関係設定開始")
+        # レイヤー作成直後のparent_idx状態を確認
+        yp = node_tree.yp
+        print(f"🔍 第1フェーズ後のparent_idx状態:")
+        for i, layer in enumerate(yp.layers):
+            print(f"  [{i}] {layer.name}: parent_idx = {layer.parent_idx}")
+        
+        # 第2フェーズ: デバッグ出力
+        print(f"📊 第2フェーズ: デバッグ出力")
         
         # 期待されるレイヤー順序をデバッグ出力
         yp = node_tree.yp
@@ -1009,7 +1015,8 @@ class KRITA_OT_import_group_layers(Operator):
         
         # 第4フェーズ: 親子関係を設定
         print(f"🔗 第4フェーズ: 親子関係設定開始")
-        self._set_hierarchy_relationships(node_tree, created_layers, layer_map)
+        # レイヤー順序調整後、正しいレイヤーオブジェクトで親子関係を設定
+        self._set_hierarchy_relationships_after_reorder(node_tree, hierarchy, layer_map)
         
         print(f"✅ 階層構造インポート完了: {imported_count}個のレイヤー")
         
@@ -1032,9 +1039,57 @@ class KRITA_OT_import_group_layers(Operator):
             # 通常のレイヤーを作成
             return self._create_paint_layer_simple(context, layer_item, layer_name, node_tree, ucupaint_importer)
     
+    def _set_hierarchy_relationships_after_reorder(self, node_tree, hierarchy, layer_map):
+        """レイヤー順序調整後に親子関係を設定"""
+        yp = node_tree.yp
+        
+        # まず全レイヤーのparent_idxを-1にリセット
+        print(f"🔄 親子関係リセット中...")
+        for layer in yp.layers:
+            if layer.type != 'GROUP':  # グループ以外のレイヤーのみリセット
+                old_parent_idx = layer.parent_idx
+                layer.parent_idx = -1
+                if old_parent_idx != -1:
+                    print(f"   リセット: '{layer.name}' parent_idx: {old_parent_idx} → -1")
+        
+        print(f"📋 階層に基づく親子関係設定:")
+        for layer_info in hierarchy:
+            layer_name = layer_info['layer'].layer_name.split('/')[-1]
+            parent_path = layer_info.get('parent_path')
+            
+            print(f"   処理中: '{layer_name}' (parent_path: {parent_path})")
+            
+            if parent_path:
+                # 現在のレイヤーオブジェクトを名前で検索
+                layer_obj = None
+                for layer in yp.layers:
+                    if layer.name == layer_name:
+                        layer_obj = layer
+                        break
+                
+                if layer_obj:
+                    # 親レイヤーを名前で検索
+                    parent_layer_name = layer_map.get(parent_path)
+                    if parent_layer_name:
+                        parent_idx = self._find_layer_index_by_name(yp, parent_layer_name)
+                        if parent_idx >= 0:
+                            layer_obj.parent_idx = parent_idx
+                            print(f"   🔗 親子関係設定: '{layer_name}' -> 親[{parent_idx}] '{parent_layer_name}'")
+                        else:
+                            print(f"   ❌ 親レイヤーが見つかりません: '{parent_layer_name}'")
+                    else:
+                        print(f"   ❌ 親パスが見つかりません: '{parent_path}'")
+                else:
+                    print(f"   ❌ レイヤーが見つかりません: '{layer_name}'")
+    
     def _set_hierarchy_relationships(self, node_tree, created_layers, layer_map):
         """全レイヤー作成後に親子関係を設定（第2フェーズ用）"""
         yp = node_tree.yp
+        
+        # デバッグ: created_layersの内容を表示
+        print(f"📋 created_layers内容 ({len(created_layers)}個):")
+        for i, (layer_obj, krita_path, parent_path) in enumerate(created_layers):
+            print(f"  [{i}] {layer_obj.name}: krita_path='{krita_path}', parent_path='{parent_path}'")
         
         for layer_obj, krita_path, parent_path in created_layers:
             if parent_path:
