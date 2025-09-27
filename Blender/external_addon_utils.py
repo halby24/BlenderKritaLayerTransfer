@@ -123,8 +123,13 @@ class UcupaintImporter:
     
     def add_new_layer_via_operator(self, layer_name, layer_type='IMAGE', 
                                    blend_type='MIX', image=None, solid_color=(1, 1, 1),
-                                   uv_map='', width=1024, height=1024, allow_duplicate=False, **kwargs):
-        """ucupaintのOperatorを直接呼び出してレイヤーを追加（UI完全準拠）"""
+                                   uv_map='', width=1024, height=1024, allow_duplicate=False, 
+                                   parent_group_name=None, **kwargs):
+        """ucupaintのOperatorを直接呼び出してレイヤーを追加（UI完全準拠）
+        
+        Args:
+            parent_group_name: 親グループレイヤー名。指定した場合、そのグループの子として作成
+        """
         if not self.is_available():
             raise ExternalAddonError("ucupaintアドオンが利用できません")
         
@@ -141,6 +146,13 @@ class UcupaintImporter:
         if adjusted_name != layer_name:
             print(f"🔄 画像重複により名前調整: '{layer_name}' → '{adjusted_name}'")
             layer_name = adjusted_name
+        
+        # 親グループが指定されている場合、そのグループをアクティブにする
+        parent_restored = False
+        original_active_layer = None
+        if parent_group_name:
+            original_active_layer = self._set_active_layer_for_group_creation(parent_group_name)
+            parent_restored = True
         
         # 基本パラメータを設定
         operator_params = {
@@ -201,6 +213,10 @@ class UcupaintImporter:
         except Exception as e:
             print(f"❌ Operator実行エラー: {str(e)}")
             raise ExternalAddonError(f"ucupaint Operator実行エラー: {str(e)}")
+        finally:
+            # アクティブレイヤーを元に戻す
+            if parent_restored and original_active_layer is not None:
+                self._restore_active_layer(original_active_layer)
     
     def _handle_duplicate_image_data(self, layer_name, layer_type):
         """Blender画像データブロックの重複を処理
@@ -257,7 +273,7 @@ class UcupaintImporter:
                       channel_idx=0, blend_type='MIX', normal_blend_type='MIX',
                       normal_map_type='NORMAL_MAP', texcoord_type='UV', 
                       uv_name='', image=None, vcol=None, segment=None, 
-                      solid_color=(1, 1, 1), use_operator=True, **kwargs):
+                      solid_color=(1, 1, 1), use_operator=True, parent_group_name=None, **kwargs):
         """ucupaintにレイヤーを追加（Operator使用か直接API使用かを選択可能）"""
         if not self.is_available():
             raise ExternalAddonError("ucupaintアドオンが利用できません")
@@ -271,6 +287,7 @@ class UcupaintImporter:
                 image=image,
                 solid_color=solid_color,
                 uv_map=uv_name,
+                parent_group_name=parent_group_name,
                 **kwargs
             )
         else:
@@ -404,6 +421,62 @@ class UcupaintImporter:
                 pass
             
             return False
+    
+    def _set_active_layer_for_group_creation(self, parent_group_name):
+        """親グループレイヤーをアクティブに設定してレイヤー作成準備
+        
+        Returns:
+            int: 元のアクティブレイヤーインデックス（復元用）
+        """
+        import bpy
+        
+        yp_result = find_active_yp_node(bpy.context)
+        if not yp_result:
+            return None
+        
+        yp_node, yp = yp_result
+        
+        # 現在のアクティブレイヤーインデックスを保存
+        original_active_index = yp.active_layer_index
+        
+        # 親グループレイヤーを検索
+        parent_index = -1
+        for i, layer in enumerate(yp.layers):
+            if layer.name == parent_group_name and layer.type == 'GROUP':
+                parent_index = i
+                break
+        
+        if parent_index >= 0:
+            # 親グループレイヤーをアクティブに設定
+            yp.active_layer_index = parent_index
+            print(f"👆 親グループ '{parent_group_name}' をアクティブに設定 (index: {parent_index})")
+            return original_active_index
+        else:
+            print(f"⚠️ 親グループレイヤー '{parent_group_name}' が見つかりません")
+            return original_active_index
+    
+    def _restore_active_layer(self, original_active_index):
+        """アクティブレイヤーを元に戻す"""
+        import bpy
+        
+        if original_active_index is None:
+            return
+        
+        yp_result = find_active_yp_node(bpy.context)
+        if not yp_result:
+            return
+        
+        yp_node, yp = yp_result
+        
+        # 有効な範囲内であればアクティブレイヤーを復元
+        if 0 <= original_active_index < len(yp.layers):
+            yp.active_layer_index = original_active_index
+            print(f"🔄 アクティブレイヤーを復元 (index: {original_active_index})")
+        else:
+            # 範囲外の場合は最初のレイヤーをアクティブに
+            if len(yp.layers) > 0:
+                yp.active_layer_index = 0
+                print(f"🔄 アクティブレイヤーを先頭に設定 (元のindex {original_active_index} は範囲外)")
     
     def _cleanup_krita_images_from_data_blocks(self):
         """BlenderデータブロックからKrita関連画像を削除"""

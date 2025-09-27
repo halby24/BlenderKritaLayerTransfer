@@ -347,28 +347,42 @@ class KRITA_OT_import_group_layers(Operator):
         """階層なしでレイヤーを作成（第1フェーズ用）"""
         layer_item = layer_info['layer']
         layer_name = layer_item.layer_name.split('/')[-1]  # 最後の部分のみを名前として使用
+        parent_path = layer_info.get('parent_path')
         
+        # 親グループが存在する場合、その名前を取得
+        parent_group_name = None
+        if parent_path:
+            parent_group_name = parent_path.split('/')[-1]  # 親パスの最後の部分が親グループ名
+            print(f"🔗 階層作成: '{layer_name}' の親グループ '{parent_group_name}' を指定")
         
         if layer_info['is_group']:
             # Group Layerを作成
-            return self._create_group_layer_simple(layer_name, node_tree, ucupaint_importer)
+            return self._create_group_layer_simple(layer_name, node_tree, ucupaint_importer, parent_group_name)
         else:
             # 通常のレイヤーを作成
-            return self._create_paint_layer_simple(context, layer_item, layer_name, node_tree, ucupaint_importer)
+            return self._create_paint_layer_simple(context, layer_item, layer_name, node_tree, ucupaint_importer, parent_group_name)
     
     def _set_hierarchy_relationships_after_reorder(self, node_tree, hierarchy, layer_map):
         """レイヤー順序調整後に親子関係を設定"""
         yp = node_tree.yp
+        print(f"🔗 階層関係設定開始 - 対象レイヤー数: {len(hierarchy)}")
+        print(f"📋 layer_map: {layer_map}")
         
         # まず全レイヤーのparent_idxを-1にリセット
+        reset_count = 0
         for layer in yp.layers:
             if layer.type != 'GROUP':
                 layer.parent_idx = -1
+                reset_count += 1
+        print(f"🔄 parent_idx リセット完了: {reset_count}個のレイヤー")
         
         # 階層に基づく親子関係設定
+        set_count = 0
         for layer_info in hierarchy:
             layer_name = layer_info['layer'].layer_name.split('/')[-1]
             parent_path = layer_info.get('parent_path')
+            
+            print(f"🔍 処理中: レイヤー '{layer_name}', 親パス: '{parent_path}'")
             
             if parent_path:
                 # 現在のレイヤーオブジェクトを名前で検索
@@ -381,10 +395,48 @@ class KRITA_OT_import_group_layers(Operator):
                 if layer_obj:
                     # 親レイヤーを名前で検索
                     parent_layer_name = layer_map.get(parent_path)
+                    print(f"   親レイヤー名: '{parent_layer_name}'")
+                    
                     if parent_layer_name:
                         parent_idx = self._find_layer_index_by_name(yp, parent_layer_name)
+                        print(f"   親インデックス: {parent_idx}")
+                        
                         if parent_idx >= 0:
                             layer_obj.parent_idx = parent_idx
+                            set_count += 1
+                            print(f"   ✅ 階層設定完了: '{layer_name}' -> parent_idx={parent_idx}")
+                        else:
+                            print(f"   ❌ 親レイヤーのインデックスが見つかりません: '{parent_layer_name}'")
+                    else:
+                        print(f"   ❌ 親レイヤー名が見つかりません (parent_path: '{parent_path}')")
+                else:
+                    print(f"   ❌ レイヤーオブジェクトが見つかりません: '{layer_name}'")
+            else:
+                print(f"   ℹ️ ルートレイヤー: '{layer_name}'")
+        
+        print(f"🎯 階層関係設定完了: {set_count}個のレイヤーに親子関係を設定")
+        
+        # UCUPaintの後処理を実行（階層変更後のノード再接続）
+        if set_count > 0:
+            print(f"🔧 UCUPaint階層変更後の後処理実行中...")
+            try:
+                ucupaint_importer = get_ucupaint_importer()
+                
+                # 各レイヤーのノードチェックと再接続
+                for layer in yp.layers:
+                    if layer.parent_idx != -1:  # 階層を持つレイヤーのみ
+                        ucupaint_importer.check_layer_channels_and_nodes(layer)
+                        ucupaint_importer.reconnect_layer_nodes(layer)
+                        ucupaint_importer.rearrange_layer_nodes(layer)
+                
+                # 全体レベルのノード再接続・再配置
+                ucupaint_importer.reconnect_and_rearrange_nodes(node_tree)
+                
+                print(f"✅ UCUPaint階層変更後処理完了")
+                
+            except Exception as e:
+                print(f"⚠️ UCUPaint階層変更後処理エラー: {str(e)}")
+                # エラーが発生してもプロセスは継続
     
     
     def _find_layer_index_by_name(self, yp, layer_name):
@@ -394,14 +446,15 @@ class KRITA_OT_import_group_layers(Operator):
                 return i
         return -1
     
-    def _create_group_layer_simple(self, layer_name, node_tree, ucupaint_importer):
+    def _create_group_layer_simple(self, layer_name, node_tree, ucupaint_importer, parent_group_name=None):
         """Group Layerを作成（UCUPaint Operator使用、UI完全準拠）"""
         try:
             layer = ucupaint_importer.add_new_layer(
                 group_tree=node_tree,
                 layer_name=layer_name,
                 layer_type='GROUP',
-                use_operator=True  # Operator使用でUI完全準拠
+                use_operator=True,  # Operator使用でUI完全準拠
+                parent_group_name=parent_group_name  # 親グループ指定
             )
             
             if layer:
@@ -414,8 +467,8 @@ class KRITA_OT_import_group_layers(Operator):
             traceback.print_exc()
             return None
     
-    def _create_paint_layer_simple(self, context, layer_item, layer_name, node_tree, ucupaint_importer):
-        """Paint Layerを作成（親子関係なし）"""
+    def _create_paint_layer_simple(self, context, layer_item, layer_name, node_tree, ucupaint_importer, parent_group_name=None):
+        """Paint Layerを作成"""
         try:
             # 既存画像をチェック
             existing_image = self._find_existing_image_by_krita_id(layer_item.layer_id)
@@ -444,7 +497,8 @@ class KRITA_OT_import_group_layers(Operator):
                             layer_name=layer_name,
                             layer_type='IMAGE',
                             image=existing_image,
-                            use_operator=True
+                            use_operator=True,
+                            parent_group_name=parent_group_name
                         )
                         return layer
                 return None
@@ -480,7 +534,8 @@ class KRITA_OT_import_group_layers(Operator):
                 layer_type='IMAGE',
                 blend_type='MIX',
                 image=image,
-                use_operator=True  # Operator使用でUI完全準拠
+                use_operator=True,  # Operator使用でUI完全準拠
+                parent_group_name=parent_group_name
             )
             
             if layer:
