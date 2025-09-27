@@ -954,25 +954,62 @@ class KRITA_OT_import_group_layers(Operator):
     def _import_hierarchy_to_ucupaint(self, context, group_layers, node_tree, ucupaint_importer):
         """階層構造を保持してucupaintにインポート"""
         imported_count = 0
-        layer_map = {}  # Krita layer_path → ucupaint layer index
+        layer_map = {}  # Krita layer_path → ucupaint layer name (not index)
+        created_layers = []  # (layer_object, krita_path, parent_path) のリスト
         
-        # 階層構造を解析
+        # 階層構造を解析してフラット化
         hierarchy = self._build_hierarchy_structure(group_layers)
         
+        # フラット化結果を表示
         print(f"🏗️ 階層構造インポート開始")
         print(f"階層レイヤー数: {len(hierarchy)}")
+        print("=" * 50)
         
-        # 階層順序でレイヤーを作成
-        for layer_info in hierarchy:
+        # ucupaintは新しいレイヤーを先頭に挿入するため、逆順で作成
+        reversed_hierarchy = list(reversed(hierarchy))
+        print(f"📋 ucupaint用逆順作成順序:")
+        for i, layer_info in enumerate(reversed_hierarchy):
+            layer_type = "🗂️" if layer_info['is_group'] else "🎨"
+            layer_name = layer_info['layer'].layer_name.split('/')[-1]
+            parent_info = f" (parent: {layer_info['parent_path']})" if layer_info['parent_path'] else " (root)"
+            print(f"  [{i:2d}] {layer_type} {layer_name}{parent_info}")
+        print("=" * 50)
+        
+        # 第1フェーズ: 全レイヤーを逆順で作成（親子関係なし）
+        for layer_info in reversed_hierarchy:
             try:
-                success = self._create_layer_with_hierarchy(
-                    context, layer_info, node_tree, ucupaint_importer, layer_map
+                layer_obj = self._create_layer_without_hierarchy(
+                    context, layer_info, node_tree, ucupaint_importer
                 )
-                if success:
+                if layer_obj:
+                    krita_path = layer_info['layer'].layer_name
+                    parent_path = layer_info.get('parent_path')
+                    created_layers.append((layer_obj, krita_path, parent_path))
+                    layer_map[krita_path] = layer_obj.name  # 名前で管理
                     imported_count += 1
             except Exception as e:
-                print(f"❌ 階層レイヤー作成エラー: {layer_info['layer'].layer_name} - {str(e)}")
+                print(f"❌ レイヤー作成エラー: {layer_info['layer'].layer_name} - {str(e)}")
                 continue
+        
+        print(f"✅ 第1フェーズ完了: {imported_count}個のレイヤー作成")
+        
+        # 第2フェーズ: 親子関係を設定（全レイヤー作成後に実行）
+        print(f"🔗 第2フェーズ: 親子関係設定開始")
+        
+        # 期待されるレイヤー順序をデバッグ出力
+        yp = node_tree.yp
+        print(f"📋 現在のucupaintレイヤー順序:")
+        for i, layer in enumerate(yp.layers):
+            print(f"  [{i:2d}] {layer.name}")
+        print("=" * 50)
+        
+        # 第3フェーズ: レイヤー順序を調整（親が上位になるように）
+        print(f"🔄 第3フェーズ: レイヤー順序調整開始")
+        self._reorder_layers_for_hierarchy(node_tree, hierarchy)
+        
+        # 第4フェーズ: 親子関係を設定
+        print(f"🔗 第4フェーズ: 親子関係設定開始")
+        self._set_hierarchy_relationships(node_tree, created_layers, layer_map)
         
         print(f"✅ 階層構造インポート完了: {imported_count}個のレイヤー")
         
@@ -981,70 +1018,204 @@ class KRITA_OT_import_group_layers(Operator):
         
         return imported_count
     
+    def _create_layer_without_hierarchy(self, context, layer_info, node_tree, ucupaint_importer):
+        """階層なしでレイヤーを作成（第1フェーズ用）"""
+        layer_item = layer_info['layer']
+        layer_name = layer_item.layer_name.split('/')[-1]  # 最後の部分のみを名前として使用
+        
+        print(f"🏗️ レイヤー作成: '{layer_name}' (type: {layer_item.layer_type})")
+        
+        if layer_info['is_group']:
+            # Group Layerを作成
+            return self._create_group_layer_simple(layer_name, node_tree, ucupaint_importer)
+        else:
+            # 通常のレイヤーを作成
+            return self._create_paint_layer_simple(context, layer_item, layer_name, node_tree, ucupaint_importer)
+    
+    def _set_hierarchy_relationships(self, node_tree, created_layers, layer_map):
+        """全レイヤー作成後に親子関係を設定（第2フェーズ用）"""
+        yp = node_tree.yp
+        
+        for layer_obj, krita_path, parent_path in created_layers:
+            if parent_path:
+                # 親レイヤーを名前で検索
+                parent_layer_name = layer_map.get(parent_path)
+                if parent_layer_name:
+                    # 現在のインデックスで親レイヤーを検索
+                    parent_idx = self._find_layer_index_by_name(yp, parent_layer_name)
+                    if parent_idx >= 0:
+                        layer_obj.parent_idx = parent_idx
+                        print(f"   🔗 親子関係設定: '{layer_obj.name}' -> 親[{parent_idx}] '{parent_layer_name}'")
+                    else:
+                        print(f"   ❌ 親レイヤーが見つかりません: '{parent_layer_name}'")
+                else:
+                    print(f"   ❌ 親パスが見つかりません: '{parent_path}'")
+    
+    def _find_layer_index_by_name(self, yp, layer_name):
+        """レイヤー名でインデックスを検索"""
+        for i, layer in enumerate(yp.layers):
+            if layer.name == layer_name:
+                return i
+        return -1
+    
+    def _create_group_layer_simple(self, layer_name, node_tree, ucupaint_importer):
+        """Group Layerを作成（親子関係なし）"""
+        try:
+            print(f"📁 Group Layer作成: '{layer_name}'")
+            
+            layer = ucupaint_importer.add_new_layer(
+                group_tree=node_tree,
+                layer_name=layer_name,
+                layer_type='GROUP'
+            )
+            
+            if layer:
+                print(f"✅ Group Layer作成完了: '{layer_name}'")
+                return layer
+            else:
+                print(f"❌ Group Layer作成失敗: '{layer_name}'")
+                return None
+        except Exception as e:
+            print(f"❌ Group Layer作成エラー: '{layer_name}' - {str(e)}")
+            return None
+    
+    def _create_paint_layer_simple(self, context, layer_item, layer_name, node_tree, ucupaint_importer):
+        """Paint Layerを作成（親子関係なし）"""
+        try:
+            print(f"🎨 Paint Layer作成: '{layer_name}'")
+            
+            # 既存画像をチェック
+            existing_image = self._find_existing_image_by_krita_id(layer_item.layer_id)
+            
+            if existing_image:
+                # 既存画像を使用
+                if self._update_existing_image(context, layer_item, existing_image):
+                    layer = ucupaint_importer.add_new_layer(
+                        group_tree=node_tree,
+                        layer_name=layer_name,
+                        layer_type='IMAGE',
+                        image=existing_image
+                    )
+                    
+                    if layer:
+                        print(f"✅ Paint Layer作成完了（既存画像使用）: '{layer_name}'")
+                        return layer
+                return None
+            
+            # 新規画像作成
+            image_path = self._get_layer_image_path(context, layer_item)
+            if not image_path:
+                print(f"⚠️ 画像パス取得失敗: '{layer_name}' - 空の画像を作成します")
+                # 空の画像を作成
+                image = bpy.data.images.new(name=layer_name, width=1024, height=1024, alpha=True)
+                image.generated_type = 'BLANK'
+                image.generated_color = (0.0, 0.0, 0.0, 0.0)  # 透明
+            else:
+                # 外部画像として読み込み
+                image = bpy.data.images.load(image_path, check_existing=False)
+                image.name = layer_name
+            
+            # KritaレイヤーIDをカスタムプロパティとして保存
+            image['krita_layer_id'] = layer_item.layer_id
+            image['krita_layer_path'] = layer_item.layer_name
+            
+            # 相対パスに変換
+            if bpy.data.filepath != '':
+                try:
+                    image.filepath = bpy.path.relpath(image.filepath)
+                except:
+                    pass
+            
+            # ucupaintレイヤー作成
+            layer = ucupaint_importer.add_new_layer(
+                group_tree=node_tree,
+                layer_name=layer_name,
+                layer_type='IMAGE',
+                image=image
+            )
+            
+            if layer:
+                print(f"✅ Paint Layer作成完了: '{layer_name}'")
+                return layer
+            else:
+                print(f"❌ Paint Layer作成失敗: '{layer_name}'")
+                return None
+                
+        except Exception as e:
+            print(f"❌ Paint Layer作成エラー: '{layer_name}' - {str(e)}")
+            return None
+    
     def _build_hierarchy_structure(self, group_layers):
-        """Kritaの階層構造を解析してインポート順序を決定"""
-        # レイヤーを深度順にソート（親が先、子が後）
-        layers_by_depth = {}
-        
-        for layer in group_layers:
-            depth = layer.layer_name.count('/')
-            if depth not in layers_by_depth:
-                layers_by_depth[depth] = []
-            layers_by_depth[depth].append(layer)
-        
-        # 階層情報を構築
+        """Kritaの階層構造を解析してインポート順序を決定（Kritaの元の順序を保持）"""
         hierarchy = []
         
-        # 深度順にレイヤーを処理し、同深度内では親レイヤーを優先
-        for depth in sorted(layers_by_depth.keys()):
-            depth_layers = layers_by_depth[depth]
-            
-            # 同深度内でグループレイヤーを先に処理
-            group_layers = [layer for layer in depth_layers if layer.layer_type == 'grouplayer']
-            paint_layers = [layer for layer in depth_layers if layer.layer_type != 'grouplayer']
-            
-            # グループレイヤーを先に追加
-            for layer in group_layers:
-                # 親パスを計算（選択したグループより上の階層のみを親とする）
-                path_parts = layer.layer_name.split('/')
-                if len(path_parts) > 2:  # body/body_shading の場合、bodyより深い階層
-                    parent_path = '/'.join(path_parts[:-1])
-                else:
-                    parent_path = None  # 選択グループの直下の場合は親なし
-                
-                layer_info = {
-                    'layer': layer,
-                    'depth': depth,
-                    'parent_path': parent_path,
-                    'is_group': True
-                }
-                hierarchy.append(layer_info)
-            
-            # 続いてペイントレイヤーを追加
-            for layer in paint_layers:
-                # 親パスを計算（選択したグループより上の階層のみを親とする）
-                path_parts = layer.layer_name.split('/')
-                if len(path_parts) > 2:  # body/body_shading/center_line の場合
-                    parent_path = '/'.join(path_parts[:-1])
-                else:
-                    parent_path = None  # 選択グループの直下の場合は親なし
-                
-                layer_info = {
-                    'layer': layer,
-                    'depth': depth,
-                    'parent_path': parent_path,
-                    'is_group': False
-                }
-                hierarchy.append(layer_info)
+        print(f"📋 Kritaの元の順序でフラット化:")
         
-        # 親子関係をデバッグ出力
-        print(f"📋 階層構造解析結果:")
-        for info in hierarchy:
-            indent = "  " * info['depth']
-            layer_type = "🗂️" if info['is_group'] else "🎨"
-            print(f"{indent}{layer_type} {info['layer'].layer_name} (parent: {info['parent_path']})")
+        # Kritaの元の順序を保持してフラット化
+        for i, layer in enumerate(group_layers):
+            # 親パスを計算（選択したグループより上の階層のみを親とする）
+            path_parts = layer.layer_name.split('/')
+            if len(path_parts) > 2:  # body/body_shading/center_line の場合
+                parent_path = '/'.join(path_parts[:-1])
+            else:
+                parent_path = None  # 選択グループの直下の場合は親なし
+            
+            depth = layer.layer_name.count('/')
+            is_group = (layer.layer_type == 'grouplayer')
+            layer_name = layer.layer_name.split('/')[-1]
+            
+            layer_info = {
+                'layer': layer,
+                'depth': depth,
+                'parent_path': parent_path,
+                'is_group': is_group
+            }
+            hierarchy.append(layer_info)
+            
+            # デバッグ出力
+            layer_type = "🗂️" if is_group else "🎨"
+            parent_info = f" (parent: {parent_path})" if parent_path else " (root)"
+            print(f"  [{i:2d}] {layer_type} {layer_name}{parent_info}")
+        
+        print(f"元の順序合計: {len(hierarchy)}個のレイヤー")
         
         return hierarchy
+    
+    def _reorder_layers_for_hierarchy(self, node_tree, hierarchy):
+        """レイヤー順序を階層に適した順序に調整"""
+        yp = node_tree.yp
+        
+        # 目標順序：Kritaの元の順序
+        target_order = [layer_info['layer'].layer_name.split('/')[-1] for layer_info in hierarchy]
+        print(f"📋 目標順序: {target_order}")
+        
+        # 現在の順序
+        current_order = [layer.name for layer in yp.layers]
+        print(f"📋 現在順序: {current_order}")
+        
+        # ucupaintのレイヤー移動機能を使用して順序を調整
+        try:
+            # Blenderの標準的なリスト操作でレイヤーを並び替え
+            # 目標順序に合わせて一つずつ移動
+            for target_index, target_name in enumerate(target_order):
+                # 現在のそのレイヤーの位置を見つける
+                current_index = -1
+                for i, layer in enumerate(yp.layers):
+                    if layer.name == target_name:
+                        current_index = i
+                        break
+                
+                if current_index != -1 and current_index != target_index:
+                    # レイヤーを目標位置に移動
+                    print(f"🔄 移動: '{target_name}' [{current_index}] → [{target_index}]")
+                    yp.layers.move(current_index, target_index)
+                    
+        except Exception as e:
+            print(f"❌ レイヤー順序調整エラー: {str(e)}")
+        
+        # 調整後の順序を確認
+        final_order = [layer.name for layer in yp.layers]
+        print(f"📋 調整後順序: {final_order}")
     
     def _create_layer_with_hierarchy(self, context, layer_info, node_tree, ucupaint_importer, layer_map):
         """階層情報を考慮してレイヤーを作成"""
