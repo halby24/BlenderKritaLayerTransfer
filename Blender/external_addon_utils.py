@@ -94,27 +94,351 @@ class UcupaintImporter:
         
         raise ImportError(f"ucupaintのcommonモジュールが見つかりません: {last_error}")
     
-    def add_new_layer(self, group_tree, layer_name, layer_type='IMAGE', 
-                      channel_idx=0, blend_type='MIX', normal_blend_type='MIX',
-                      normal_map_type='NORMAL_MAP', texcoord_type='UV', 
-                      image=None, **kwargs):
-        """ucupaintにレイヤーを追加"""
+    def check_layer_name_exists(self, layer_name):
+        """指定した名前のレイヤーが既に存在するかチェック"""
+        yp_result = find_active_yp_node(bpy.context)
+        if not yp_result:
+            return False
+        
+        yp_node, yp = yp_result
+        for layer in yp.layers:
+            if hasattr(layer, 'name') and layer.name == layer_name:
+                return True
+        return False
+    
+    def generate_unique_layer_name(self, base_name):
+        """重複しないレイヤー名を生成"""
+        if not self.check_layer_name_exists(base_name):
+            return base_name
+        
+        counter = 1
+        while True:
+            candidate_name = f"{base_name}_{counter:03d}"
+            if not self.check_layer_name_exists(candidate_name):
+                return candidate_name
+            counter += 1
+            if counter > 999:  # 無限ループ防止
+                import time
+                return f"{base_name}_{int(time.time()) % 10000}"
+    
+    def add_new_layer_via_operator(self, layer_name, layer_type='IMAGE', 
+                                   blend_type='MIX', image=None, solid_color=(1, 1, 1),
+                                   uv_map='', width=1024, height=1024, allow_duplicate=False, **kwargs):
+        """ucupaintのOperatorを直接呼び出してレイヤーを追加（UI完全準拠）"""
         if not self.is_available():
             raise ExternalAddonError("ucupaintアドオンが利用できません")
         
-        layer_module = self._import_layer_module()
-        return layer_module.add_new_layer(
-            group_tree=group_tree,
-            layer_name=layer_name,
-            layer_type=layer_type,
-            channel_idx=channel_idx,
-            blend_type=blend_type,
-            normal_blend_type=normal_blend_type,
-            normal_map_type=normal_map_type,
-            texcoord_type=texcoord_type,
-            image=image,
-            **kwargs
-        )
+        import bpy
+        
+        # 重複チェックと名前の調整
+        original_name = layer_name
+        if not allow_duplicate and self.check_layer_name_exists(layer_name):
+            layer_name = self.generate_unique_layer_name(layer_name)
+            print(f"🔄 レイヤー名重複検出: '{original_name}' → '{layer_name}'")
+        
+        # Blender画像データブロックの重複チェックと処理
+        adjusted_name = self._handle_duplicate_image_data(layer_name, layer_type)
+        if adjusted_name != layer_name:
+            print(f"🔄 画像重複により名前調整: '{layer_name}' → '{adjusted_name}'")
+            layer_name = adjusted_name
+        
+        # 基本パラメータを設定
+        operator_params = {
+            'name': layer_name,
+            'type': layer_type,
+            'blend_type': blend_type,
+            'width': width,
+            'height': height,
+        }
+        
+        # UVマップの設定
+        if uv_map:
+            operator_params['uv_map'] = uv_map
+        elif layer_type in ['IMAGE', 'NOISE', 'BRICK', 'CHECKER', 'GRADIENT']:
+            # UV座標が必要なレイヤータイプの場合、デフォルトUVマップを取得
+            obj = bpy.context.object
+            if obj and obj.data and hasattr(obj.data, 'uv_layers') and obj.data.uv_layers:
+                operator_params['uv_map'] = obj.data.uv_layers[0].name
+        
+        # レイヤータイプ別の特別な設定
+        if layer_type == 'COLOR':
+            operator_params['solid_color'] = solid_color
+        elif layer_type == 'IMAGE' and image:
+            # 画像レイヤーの場合、画像を事前に設定する方法は制限されているため
+            # 作成後に画像を設定する必要がある
+            pass
+        
+        # kwargsで上書き
+        operator_params.update(kwargs)
+        
+        try:
+            # UCUPaintのOperatorを直接実行（UI完全準拠）
+            print(f"🎨 UCUPaint Operator実行: {operator_params}")
+            result = bpy.ops.wm.y_new_layer(**operator_params)
+            
+            if result == {'FINISHED'}:
+                print(f"✅ Operator実行成功: '{layer_name}'")
+                
+                # 作成されたレイヤーを取得
+                yp_result = find_active_yp_node(bpy.context)
+                if yp_result:
+                    yp_node, yp = yp_result
+                    if yp.layers:
+                        created_layer = yp.layers[0]  # 最新レイヤーは先頭に追加される
+                        
+                        # 画像レイヤーで画像が指定されている場合は画像を設定
+                        if layer_type == 'IMAGE' and image and hasattr(created_layer, 'image'):
+                            created_layer.image = image
+                            print(f"📷 画像設定完了: '{image.name}'")
+                        
+                        return created_layer
+                
+                return True
+            else:
+                print(f"❌ Operator実行失敗: {result}")
+                return None
+                
+        except Exception as e:
+            print(f"❌ Operator実行エラー: {str(e)}")
+            raise ExternalAddonError(f"ucupaint Operator実行エラー: {str(e)}")
+    
+    def _handle_duplicate_image_data(self, layer_name, layer_type):
+        """Blender画像データブロックの重複を処理
+        
+        Returns:
+            str: 調整後のレイヤー名
+        """
+        import bpy
+        
+        # IMAGE以外のレイヤータイプでは画像は作成されない
+        if layer_type not in ['IMAGE', 'COLOR']:
+            return layer_name
+        
+        # 既存の画像データブロックをチェック
+        existing_image = bpy.data.images.get(layer_name)
+        if existing_image:
+            # Krita関連画像かチェック
+            is_krita_image = (hasattr(existing_image, 'get') and 
+                            (existing_image.get('krita_layer_id') or existing_image.get('krita_layer_path')))
+            
+            # 使用されていない、またはKrita関連画像の場合は削除
+            if existing_image.users == 0 or is_krita_image:
+                try:
+                    bpy.data.images.remove(existing_image)
+                    print(f"🗑️ 既存画像削除: '{layer_name}' (users: {existing_image.users}, krita: {is_krita_image})")
+                    return layer_name
+                except Exception as e:
+                    print(f"⚠️ 画像削除エラー: '{layer_name}' - {str(e)}")
+                    # 削除に失敗した場合は名前を変更
+                    return self._generate_unique_image_name(layer_name)
+            else:
+                # 使用中の画像がある場合はレイヤー名を変更
+                print(f"⚠️ 画像'{layer_name}'は使用中 (users: {existing_image.users}) - レイヤー名を調整します")
+                return self._generate_unique_image_name(layer_name)
+        
+        # 重複なしの場合はそのまま返す
+        return layer_name
+    
+    def _generate_unique_image_name(self, base_name):
+        """重複しない画像名を生成"""
+        import bpy
+        
+        counter = 1
+        while True:
+            candidate_name = f"{base_name}_{counter:03d}"
+            if not bpy.data.images.get(candidate_name):
+                return candidate_name
+            counter += 1
+            if counter > 999:  # 無限ループ防止
+                import time
+                return f"{base_name}_{int(time.time()) % 10000}"
+    
+    def add_new_layer(self, group_tree, layer_name, layer_type='IMAGE', 
+                      channel_idx=0, blend_type='MIX', normal_blend_type='MIX',
+                      normal_map_type='NORMAL_MAP', texcoord_type='UV', 
+                      uv_name='', image=None, vcol=None, segment=None, 
+                      solid_color=(1, 1, 1), use_operator=True, **kwargs):
+        """ucupaintにレイヤーを追加（Operator使用か直接API使用かを選択可能）"""
+        if not self.is_available():
+            raise ExternalAddonError("ucupaintアドオンが利用できません")
+        
+        if use_operator:
+            # Operatorを使用（UI完全準拠、推奨）
+            return self.add_new_layer_via_operator(
+                layer_name=layer_name,
+                layer_type=layer_type,
+                blend_type=blend_type,
+                image=image,
+                solid_color=solid_color,
+                uv_map=uv_name,
+                **kwargs
+            )
+        else:
+            # 直接APIを使用（従来の方法、デバッグ用）
+            # 必須パラメータのみを設定（確実に存在するもののみ）
+            default_params = {
+                'group_tree': group_tree,
+                'layer_name': layer_name, 
+                'layer_type': layer_type,
+                'channel_idx': channel_idx,
+                'blend_type': blend_type,
+                'normal_blend_type': normal_blend_type,
+                'normal_map_type': normal_map_type,
+                'texcoord_type': texcoord_type,
+                'uv_name': uv_name,
+                'image': image,
+                'vcol': vcol,
+                'segment': segment,
+                'solid_color': solid_color,
+            }
+            
+            # kwargsで上書き
+            default_params.update(kwargs)
+            
+            layer_module = self._import_layer_module()
+            return layer_module.add_new_layer(**default_params)
+    
+    def reset_ucupaint_to_clean_state(self, node_tree):
+        """ucupaintを完全にクリーンな状態にリセット"""
+        if not self.is_available():
+            return False
+        
+        try:
+            yp = node_tree.yp
+            print(f"🧹 UCUPaint完全リセット開始")
+            
+            # 1. フラグを設定して更新を停止
+            yp.halt_update = True
+            yp.halt_reconnect = True
+            
+            # 2. 全レイヤーを削除（既に削除済みの場合もあるため確認）
+            if len(yp.layers) > 0:
+                print(f"📋 残存レイヤー {len(yp.layers)}個を削除中...")
+                layer_module = self._import_layer_module()
+                if hasattr(layer_module, 'remove_layer'):
+                    for i in range(len(yp.layers) - 1, -1, -1):
+                        try:
+                            layer_module.remove_layer(yp, i, remove_on_disk=False)
+                        except:
+                            pass
+            
+            # 3. アクティブインデックスをリセット
+            yp.active_layer_index = -1
+            yp.active_channel_index = 0  # チャンネルは0から開始
+            yp.active_item_index = -1
+            
+            # 4. リストアイテムをクリア
+            yp.list_items.clear()
+            
+            # 5. ベイクターゲットをクリア
+            if hasattr(yp, 'bake_targets'):
+                yp.bake_targets.clear()
+                yp.active_bake_target_index = -1
+            
+            # 6. タイマープロパティをリセット
+            import bpy
+            if hasattr(bpy.context.window_manager, 'yptimer'):
+                timer = bpy.context.window_manager.yptimer
+                if hasattr(timer, 'reset'):
+                    timer.reset()
+            
+            # 7. プレビューモードをリセット
+            yp.preview_mode = False
+            yp.layer_preview_mode = False
+            yp.layer_preview_mode_type = 'LAYER'
+            
+            # 8. ベイク関連をリセット
+            yp.use_baked = False
+            yp.baked_uv_name = ''
+            yp.enable_baked_outside = False
+            
+            # 9. 各チャンネルの状態をリセット（チャンネル自体は残す）
+            for channel in yp.channels:
+                # モディファイアをクリア
+                if hasattr(channel, 'modifiers'):
+                    channel.modifiers.clear()
+                    channel.active_modifier_index = -1
+                
+                # ベイク関連をリセット
+                channel.use_baked_vcol = False
+                channel.bake_to_vcol_name = ''
+                
+                # プレビュー関連をリセット
+                if hasattr(channel, 'preview_mode'):
+                    channel.preview_mode = False
+            
+            # 10. UV関連をリセット
+            if hasattr(yp, 'uvs'):
+                yp.uvs.clear()
+            
+            # 11. フラグをリセット
+            yp.refresh_tree = False
+            yp.sculpt_mode = False
+            
+            # 12. ゴミ箱をクリア
+            yp.trash = ''
+            
+            # 13. Krita関連画像を積極的に削除
+            self._cleanup_krita_images_from_data_blocks()
+            
+            # 14. 更新フラグを解除して再構築
+            yp.halt_reconnect = False
+            yp.halt_update = False
+            
+            # 15. ノードツリーを再構築
+            self.reconnect_and_rearrange_nodes(node_tree)
+            
+            print(f"✅ UCUPaint完全リセット完了")
+            return True
+            
+        except Exception as e:
+            print(f"❌ UCUPaint完全リセットエラー: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            
+            # エラー時もフラグを解除
+            try:
+                yp.halt_reconnect = False
+                yp.halt_update = False
+            except:
+                pass
+            
+            return False
+    
+    def _cleanup_krita_images_from_data_blocks(self):
+        """BlenderデータブロックからKrita関連画像を削除"""
+        import bpy
+        
+        try:
+            krita_images_to_remove = []
+            
+            # Krita関連画像を特定
+            for img in bpy.data.images:
+                if hasattr(img, 'get'):
+                    is_krita_image = (img.get('krita_layer_id') or img.get('krita_layer_path'))
+                    if is_krita_image:
+                        krita_images_to_remove.append(img)
+            
+            # Krita関連画像を削除
+            removed_count = 0
+            for img in krita_images_to_remove:
+                try:
+                    # fake_userを無効化
+                    if img.use_fake_user:
+                        img.use_fake_user = False
+                    
+                    # 削除実行
+                    bpy.data.images.remove(img)
+                    removed_count += 1
+                    print(f"🗑️ Krita画像削除: '{img.name}'")
+                except Exception as e:
+                    print(f"⚠️ Krita画像削除エラー: '{img.name}' - {str(e)}")
+            
+            if removed_count > 0:
+                print(f"🧹 Krita関連画像 {removed_count}個を削除しました")
+            
+        except Exception as e:
+            print(f"⚠️ Krita画像クリーンアップエラー: {str(e)}")
     
     def reconnect_and_rearrange_nodes(self, node_tree):
         """ucupaintのノードツリーを再接続・再配置"""
@@ -123,11 +447,79 @@ class UcupaintImporter:
         
         try:
             common_module = self._import_common_module()
-            common_module.reconnect_yp_nodes(node_tree)
-            common_module.rearrange_yp_nodes(node_tree)
+            
+            # ノード再接続
+            if hasattr(common_module, 'reconnect_yp_nodes'):
+                common_module.reconnect_yp_nodes(node_tree)
+            
+            # ノード再配置  
+            if hasattr(common_module, 'rearrange_yp_nodes'):
+                common_module.rearrange_yp_nodes(node_tree)
+            
             return True
-        except Exception:
+        except Exception as e:
+            print(f"⚠️ ノード再接続・再配置エラー: {str(e)}")
             return False
+    
+    def check_layer_channels_and_nodes(self, layer):
+        """レイヤーチャンネルのI/Oとノードをチェック"""
+        if not self.is_available():
+            return False
+        
+        try:
+            layer_module = self._import_layer_module()
+            if hasattr(layer_module, 'check_all_layer_channel_io_and_nodes'):
+                layer_module.check_all_layer_channel_io_and_nodes(layer)
+                return True
+        except Exception as e:
+            print(f"⚠️ レイヤーチャンネルチェックエラー: {str(e)}")
+        
+        return False
+    
+    def check_start_end_nodes(self, node_tree):
+        """開始・終了ルートチャンネルノードをチェック"""
+        if not self.is_available():
+            return False
+        
+        try:
+            layer_module = self._import_layer_module()
+            if hasattr(layer_module, 'check_start_end_root_ch_nodes'):
+                layer_module.check_start_end_root_ch_nodes(node_tree)
+                return True
+        except Exception as e:
+            print(f"⚠️ 開始・終了ノードチェックエラー: {str(e)}")
+        
+        return False
+    
+    def reconnect_layer_nodes(self, layer):
+        """個別レイヤーのノードを再接続"""
+        if not self.is_available():
+            return False
+        
+        try:
+            layer_module = self._import_layer_module()
+            if hasattr(layer_module, 'reconnect_layer_nodes'):
+                layer_module.reconnect_layer_nodes(layer)
+                return True
+        except Exception as e:
+            print(f"⚠️ レイヤーノード再接続エラー: {str(e)}")
+        
+        return False
+    
+    def rearrange_layer_nodes(self, layer):
+        """個別レイヤーのノードを再配置"""
+        if not self.is_available():
+            return False
+        
+        try:
+            layer_module = self._import_layer_module()
+            if hasattr(layer_module, 'rearrange_layer_nodes'):
+                layer_module.rearrange_layer_nodes(layer)
+                return True
+        except Exception as e:
+            print(f"⚠️ レイヤーノード再配置エラー: {str(e)}")
+        
+        return False
     
     def find_yp_node(self, material) -> Optional[Any]:
         """マテリアル内でY Paintノードを検索"""

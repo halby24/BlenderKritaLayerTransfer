@@ -194,15 +194,20 @@ class KRITA_OT_cleanup_ucupaint_layers(Operator):
                     print(f"❌ レイヤー削除エラー: '{layer_name}' - {str(e)}")
                     continue
             
-            # ucupaintの状態をリセット
-            self._reset_ucupaint_state_manual(yp)
-            
-            # ノードツリーを再構築
+            # ucupaintの内部状態を完全にリセット
             try:
-                ucupaint_importer.reconnect_and_rearrange_nodes(yp_node.node_tree)
-                print("🔗 ノードツリー再接続完了")
+                ucupaint_importer.reset_ucupaint_to_clean_state(yp_node.node_tree)
+                print("🔄 UCUPaint完全リセット完了")
             except Exception as e:
-                print(f"⚠️ ノードツリー再接続エラー: {str(e)}")
+                print(f"⚠️ UCUPaint完全リセットエラー - 手動リセットにフォールバック: {str(e)}")
+                self._reset_ucupaint_state_manual(yp)
+                
+                # 手動リセット後のノードツリー再構築
+                try:
+                    ucupaint_importer.reconnect_and_rearrange_nodes(yp_node.node_tree)
+                    print("🔗 ノードツリー再接続完了（手動リセット後）")
+                except Exception as e2:
+                    print(f"⚠️ ノードツリー再接続エラー: {str(e2)}")
             
             # Krita関連画像の処理
             krita_images_removed = self._cleanup_krita_images(removed_images)

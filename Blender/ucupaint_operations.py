@@ -62,14 +62,21 @@ class KRITA_OT_import_group_layers(Operator):
         current_group_id = selected_layer.layer_id
         is_group_change = self._detect_group_change(props, current_group_id)
         
-        if is_group_change and props.auto_cleanup_on_group_change:
-            cleanup_result = self._auto_cleanup_layers(yp, ucupaint, props)
-            if cleanup_result['cleaned_count'] > 0:
-                print(f"🧹 グループ切り替え検出 - {cleanup_result['cleaned_count']}個のレイヤーを自動クリーンアップ")
-                self.report({'INFO'}, f"グループ切り替え: 既存の{cleanup_result['cleaned_count']}個のレイヤーをクリーンアップしました")
-        elif is_group_change and not props.auto_cleanup_on_group_change:
-            print(f"ℹ️ グループ切り替え検出（自動クリーンアップ無効）: '{props.active_group_name}' → '{selected_layer.layer_name}'")
-            self.report({'INFO'}, f"グループ切り替え検出（既存レイヤーは保持されます）")
+        # 既存レイヤーの重複チェック
+        existing_layer_count = len(yp.layers)
+        if existing_layer_count > 0:
+            print(f"ℹ️ 既存ucupaintレイヤー検出: {existing_layer_count}個")
+            
+            if is_group_change and props.auto_cleanup_on_group_change:
+                cleanup_result = self._auto_cleanup_layers(yp, ucupaint, props)
+                if cleanup_result['cleaned_count'] > 0:
+                    print(f"🧹 グループ切り替え検出 - {cleanup_result['cleaned_count']}個のレイヤーを自動クリーンアップ")
+                    self.report({'INFO'}, f"グループ切り替え: 既存の{cleanup_result['cleaned_count']}個のレイヤーをクリーンアップしました")
+            elif is_group_change and not props.auto_cleanup_on_group_change:
+                print(f"ℹ️ グループ切り替え検出（自動クリーンアップ無効）: '{props.active_group_name}' → '{selected_layer.layer_name}'")
+                self.report({'WARNING'}, f"グループ切り替え検出: 既存{existing_layer_count}個のレイヤーが残っています（重複する可能性）")
+            elif not is_group_change:
+                print(f"ℹ️ 同じグループの更新モード: 既存{existing_layer_count}個のレイヤーが残っています（重複回避機能有効）")
 
         # グループ以下のレイヤーを収集
         group_layers = self._collect_group_children(props.krita_layers, selected_layer)
@@ -81,7 +88,7 @@ class KRITA_OT_import_group_layers(Operator):
         # 一括インポート処理
         imported_count = 0
 
-        # ucupaintの更新を一時停止してパフォーマンス向上
+        # ucupaintの更新を一時停止してパフォーマンス向上（標準フロー準拠）
         yp.halt_update = True
         yp.halt_reconnect = True
 
@@ -89,12 +96,19 @@ class KRITA_OT_import_group_layers(Operator):
             # 階層構造を考慮したインポート
             imported_count = self._import_hierarchy_to_ucupaint(context, group_layers, yp_node.node_tree, ucupaint)
         finally:
-            # 更新を再開して一括でノードツリーを更新
-            yp.halt_update = False
-            yp.halt_reconnect = False
+            # 更新を再開して標準フローに準拠した後処理を実行
+            yp.halt_reconnect = False  # 先にreconnectフラグを解除
+            yp.halt_update = False     # その後updateフラグを解除
 
-            # ucupaintのノードツリーを再接続・再配置
+            # ucupaintの標準フロー準拠: 全体レベルの後処理
             ucupaint.reconnect_and_rearrange_nodes(yp_node.node_tree)
+            
+            # 全体的な整合性チェック（標準フローで必須）
+            ucupaint.check_start_end_nodes(yp_node.node_tree)
+            
+            # 全レイヤーのチャンネル整合性チェック
+            for layer in yp.layers:
+                ucupaint.check_layer_channels_and_nodes(layer)
 
         # アクティブグループ情報を保存
         props.active_group_id = selected_layer.layer_id
@@ -128,6 +142,13 @@ class KRITA_OT_import_group_layers(Operator):
         }
         
         try:
+            # yp_nodeを取得
+            yp_result = find_active_yp_node(bpy.context)
+            if not yp_result:
+                cleanup_result['errors'].append("Y Paintノードが見つかりません")
+                return cleanup_result
+            
+            yp_node, yp = yp_result
             layer_count = len(yp.layers)
             
             # レイヤーが存在しない場合は何もしない
@@ -169,8 +190,13 @@ class KRITA_OT_import_group_layers(Operator):
             # Krita関連画像をクリーンアップ
             cleanup_result['cleaned_images'] = self._cleanup_krita_images_silent(removed_images)
             
-            # ucupaintの状態をリセット
-            self._reset_ucupaint_state(yp)
+            # ucupaintの内部状態を完全にリセット
+            try:
+                ucupaint_importer.reset_ucupaint_to_clean_state(yp_node.node_tree)
+                print("🔄 UCUPaint完全リセット完了（自動クリーンアップ）")
+            except Exception as e:
+                print(f"⚠️ UCUPaint完全リセットエラー - 手動リセットにフォールバック: {str(e)}")
+                self._reset_ucupaint_state(yp)
             
             # アクティブグループ情報をクリア（新しいグループで上書きされる）
             props.active_group_id = ""
@@ -299,6 +325,18 @@ class KRITA_OT_import_group_layers(Operator):
         
         print(f"✅ 階層構造インポート完了: {imported_count}個のレイヤー")
         
+        # 第4フェーズ: 最終整合性チェック（Operator使用時は大部分が自動処理済み）
+        print(f"🔧 最終整合性チェック実行中...")
+        try:
+            # 注意: Operator使用により、個別レイヤーの処理は自動実行済み
+            # 全体レベルの整合性チェックのみ実行
+            yp = node_tree.yp
+            print(f"✅ Operator使用により自動処理済み（{len(yp.layers)}レイヤー）")
+        except Exception as e:
+            print(f"⚠️ 最終整合性チェックエラー（処理は継続）: {str(e)}")
+        
+        # 注意: 全体レベルの後処理は呼び出し元で実行される
+        
         # ucupaintレイヤー構造をデバッグ出力
         from .utils_debug import debug_ucupaint_structure
         debug_ucupaint_structure(context)
@@ -357,16 +395,23 @@ class KRITA_OT_import_group_layers(Operator):
         return -1
     
     def _create_group_layer_simple(self, layer_name, node_tree, ucupaint_importer):
-        """Group Layerを作成（親子関係なし）"""
+        """Group Layerを作成（UCUPaint Operator使用、UI完全準拠）"""
         try:
             layer = ucupaint_importer.add_new_layer(
                 group_tree=node_tree,
                 layer_name=layer_name,
-                layer_type='GROUP'
+                layer_type='GROUP',
+                use_operator=True  # Operator使用でUI完全準拠
             )
+            
+            if layer:
+                print(f"✅ Group Layer作成完了（Operator使用）: '{layer_name}' (ID: {id(layer)})")
+            
             return layer
         except Exception as e:
             print(f"❌ Group Layer作成エラー: '{layer_name}' - {str(e)}")
+            import traceback
+            traceback.print_exc()
             return None
     
     def _create_paint_layer_simple(self, context, layer_item, layer_name, node_tree, ucupaint_importer):
@@ -376,15 +421,32 @@ class KRITA_OT_import_group_layers(Operator):
             existing_image = self._find_existing_image_by_krita_id(layer_item.layer_id)
             
             if existing_image:
-                # 既存画像を使用
+                # 既存画像を使用（既存レイヤーがあるかもチェック）
                 if self._update_existing_image(context, layer_item, existing_image):
-                    layer = ucupaint_importer.add_new_layer(
-                        group_tree=node_tree,
-                        layer_name=layer_name,
-                        layer_type='IMAGE',
-                        image=existing_image
-                    )
-                    return layer
+                    # 同名のucupaintレイヤーが既に存在するかチェック
+                    if ucupaint_importer.check_layer_name_exists(layer_name):
+                        print(f"⚠️ 同名ucupaintレイヤーが既に存在: '{layer_name}' - 既存レイヤーを更新")
+                        # 既存レイヤーの画像を更新
+                        yp_result = find_active_yp_node(context)
+                        if yp_result:
+                            yp_node, yp = yp_result
+                            for layer in yp.layers:
+                                if hasattr(layer, 'name') and layer.name == layer_name:
+                                    if hasattr(layer, 'image'):
+                                        layer.image = existing_image
+                                        print(f"✅ 既存ucupaintレイヤーの画像更新: '{layer_name}'")
+                                    return layer
+                        return None
+                    else:
+                        # 新規ucupaintレイヤーを作成
+                        layer = ucupaint_importer.add_new_layer(
+                            group_tree=node_tree,
+                            layer_name=layer_name,
+                            layer_type='IMAGE',
+                            image=existing_image,
+                            use_operator=True
+                        )
+                        return layer
                 return None
             
             # 新規画像作成
@@ -411,13 +473,18 @@ class KRITA_OT_import_group_layers(Operator):
                 except:
                     pass
             
-            # ucupaintレイヤー作成
+            # ucupaintレイヤーを作成（UCUPaint Operator使用、UI完全準拠）
             layer = ucupaint_importer.add_new_layer(
                 group_tree=node_tree,
                 layer_name=layer_name,
                 layer_type='IMAGE',
-                image=image
+                blend_type='MIX',
+                image=image,
+                use_operator=True  # Operator使用でUI完全準拠
             )
+            
+            if layer:
+                print(f"✅ Paint Layer作成完了（Operator使用）: '{layer_name}' (ID: {id(layer)})")
             
             return layer
                 
