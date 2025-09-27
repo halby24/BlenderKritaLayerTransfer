@@ -17,6 +17,7 @@ from bpy.types import Operator, PropertyGroup, AddonPreferences
 from .krita_xmlrpc_client import KritaXMLRPCClient, KritaServerError, KritaConnectionError
 from .ui_panels import ui_classes
 from .layer_operators import layer_operator_classes
+from . import external_addon_utils
 import threading
 
 bl_info = {
@@ -111,6 +112,25 @@ class KritaTransferProperties(PropertyGroup):
             ('UCUPAINT', "Ucupaint Mode", "Ucupaintモード")
         ],
         default='SIMPLE'
+    )
+    
+    # アクティブグループ管理
+    active_group_id: StringProperty(
+        name="Active Group ID",
+        description="最後にインポートしたアクティブグループのレイヤーID",
+        default=""
+    )
+    
+    active_group_name: StringProperty(
+        name="Active Group Name",
+        description="最後にインポートしたアクティブグループ名",
+        default=""
+    )
+    
+    active_group_path: StringProperty(
+        name="Active Group Path",
+        description="最後にインポートしたアクティブグループの階層パス",
+        default=""
     )
 
 
