@@ -167,7 +167,7 @@ class VIEW3D_PT_krita_group_layers(Panel):
                 
                 # グループ操作ボタン
                 action_row = info_box.row(align=True)
-                action_row.operator("krita.layer_to_image", text="Export Group", icon='EXPORT')
+                action_row.operator("krita.import_group_layers", text="Import Layers", icon='IMPORT')
                 action_row.operator("krita.refresh_layers", text="Refresh", icon='FILE_REFRESH')
 
 

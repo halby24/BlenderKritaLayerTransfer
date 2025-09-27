@@ -685,6 +685,168 @@ class KRITA_OT_preview_image(Operator):
         return {'FINISHED'}
 
 
+class KRITA_OT_import_group_layers(Operator):
+    """選択したグループ以下の階層を一括でucupaintにインポート"""
+    bl_idname = "krita.import_group_layers"
+    bl_label = "Import Group Layers"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        props = context.scene.krita_transfer_props
+        
+        # レイヤーが選択されているか確認
+        if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
+            self.report({'ERROR'}, "グループレイヤーが選択されていません")
+            return {'CANCELLED'}
+        
+        selected_layer = props.krita_layers[props.selected_layer_index]
+        
+        # グループレイヤーかチェック
+        if selected_layer.layer_type != 'grouplayer':
+            self.report({'ERROR'}, "選択されたレイヤーはグループレイヤーではありません")
+            return {'CANCELLED'}
+        
+        # ucupaintのアクティブノードを取得
+        try:
+            # ucupaintのヘルパー関数を利用してアクティブノードを取得
+            active_mat = context.object.active_material if context.object else None
+            if not active_mat:
+                self.report({'ERROR'}, "アクティブマテリアルが見つかりません")
+                return {'CANCELLED'}
+            
+            # ucupaintのY Paint nodeを検索
+            yp_node = None
+            if active_mat.node_tree:
+                for node in active_mat.node_tree.nodes:
+                    if node.type == 'GROUP' and hasattr(node.node_tree, 'yp'):
+                        yp_node = node
+                        break
+            
+            if not yp_node:
+                self.report({'ERROR'}, "ucupaintのY Paintノードが見つかりません")
+                return {'CANCELLED'}
+            
+            yp = yp_node.node_tree.yp
+            
+        except Exception as e:
+            self.report({'ERROR'}, f"ucupaintの初期化エラー: {str(e)}")
+            return {'CANCELLED'}
+        
+        # グループ以下のレイヤーを収集
+        group_layers = self._collect_group_children(props.krita_layers, selected_layer)
+        
+        if not group_layers:
+            self.report({'WARNING'}, "グループ内にペイントレイヤーが見つかりません")
+            return {'CANCELLED'}
+        
+        # 一括インポート処理
+        imported_count = 0
+        
+        # ucupaintの更新を一時停止してパフォーマンス向上
+        yp.halt_update = True
+        yp.halt_reconnect = True
+        
+        try:
+            for layer_item in group_layers:
+                if layer_item.layer_type == 'paintlayer':
+                    success = self._import_layer_to_ucupaint(context, layer_item, yp_node.node_tree)
+                    if success:
+                        imported_count += 1
+        finally:
+            # 更新を再開して一括でノードツリーを更新
+            yp.halt_update = False
+            yp.halt_reconnect = False
+            
+            # ucupaintのノードツリーを再接続・再配置
+            try:
+                # ucupaintの内部関数を呼び出してノードツリーを更新
+                from ucupaint.common import reconnect_yp_nodes, rearrange_yp_nodes
+                reconnect_yp_nodes(yp_node.node_tree)
+                rearrange_yp_nodes(yp_node.node_tree)
+            except ImportError:
+                # ucupaintが利用できない場合はスキップ
+                pass
+        
+        self.report({'INFO'}, f"グループ '{selected_layer.layer_name}' から {imported_count} 個のレイヤーをインポートしました")
+        return {'FINISHED'}
+    
+    def _collect_group_children(self, all_layers, group_layer):
+        """グループ以下の子レイヤーを再帰的に収集"""
+        children = []
+        group_path = group_layer.layer_name
+        
+        for layer in all_layers:
+            # グループのパス以下にあるレイヤーを収集
+            if layer.layer_name.startswith(group_path + '/'):
+                children.append(layer)
+        
+        return children
+    
+    def _import_layer_to_ucupaint(self, context, layer_item, group_tree):
+        """単一レイヤーをucupaintにインポート"""
+        try:
+            # ucupaintのLayer.pyからadd_new_layer関数をインポート
+            from ucupaint.Layer import add_new_layer
+            
+            # Kritaからレイヤー画像を取得
+            image_path = self._get_layer_image_path(context, layer_item)
+            if not image_path:
+                return False
+            
+            # 外部画像として読み込み
+            image = bpy.data.images.load(image_path, check_existing=False)
+            
+            # 相対パスに変換（ucupaintの標準）
+            if bpy.data.filepath != '':
+                try:
+                    image.filepath = bpy.path.relpath(image.filepath)
+                except:
+                    pass
+            
+            # レイヤー名から階層を除いた名前を取得
+            layer_name = layer_item.layer_name.split('/')[-1]
+            
+            # ucupaintレイヤーを作成
+            layer = add_new_layer(
+                group_tree=group_tree,
+                layer_name=layer_name,
+                layer_type='IMAGE',  # ucupaintのレイヤータイプ
+                channel_idx=0,      # メインチャンネル
+                blend_type='MIX',   # デフォルトブレンド
+                normal_blend_type='MIX',
+                normal_map_type='NORMAL_MAP',
+                texcoord_type='UV',
+                image=image         # 読み込んだ画像を設定
+            )
+            
+            return layer is not None
+            
+        except ImportError:
+            self.report({'ERROR'}, "ucupaintアドオンが見つかりません")
+            return False
+        except Exception as e:
+            self.report({'WARNING'}, f"レイヤー '{layer_item.layer_name}' のインポートに失敗: {str(e)}")
+            return False
+    
+    def _get_layer_image_path(self, context, layer_item):
+        """Kritaからレイヤー画像のファイルパスを取得"""
+        try:
+            client = get_client(context)
+            if not client.connect():
+                return None
+            
+            try:
+                # Kritaにレイヤー画像をエクスポートしてもらい、ファイルパスを取得
+                image_path = client.get_layer_image(layer_item.layer_id)
+                return image_path
+            finally:
+                client.disconnect()
+                
+        except Exception as e:
+            print(f"レイヤー画像取得エラー: {e}")
+            return None
+
+
 # レイヤー操作関連のクラスリスト（登録用）
 layer_operator_classes = [
     KRITA_OT_refresh_layers,
@@ -694,4 +856,5 @@ layer_operator_classes = [
     KRITA_OT_image_to_layer,
     KRITA_OT_select_layer,
     KRITA_OT_preview_image,
+    KRITA_OT_import_group_layers,
 ]
