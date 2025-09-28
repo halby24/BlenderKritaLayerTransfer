@@ -121,6 +121,75 @@ class UcupaintImporter:
                 import time
                 return f"{base_name}_{int(time.time()) % 10000}"
     
+    def add_new_layer_from_image_file(self, image_path, layer_name=None, 
+                                      blend_type='MIX', parent_group_name=None, **kwargs):
+        """画像ファイルからUCUPaintレイヤーを作成（y_open_image_to_layer使用）"""
+        if not self.is_available():
+            raise ExternalAddonError("ucupaintアドオンが利用できません")
+        
+        import bpy
+        import os
+        
+        if not os.path.exists(image_path):
+            raise ExternalAddonError(f"画像ファイルが見つかりません: {image_path}")
+        
+        directory = os.path.dirname(image_path)
+        filename = os.path.basename(image_path)
+        
+        # レイヤー名が指定されていない場合はファイル名から生成
+        if not layer_name:
+            layer_name = os.path.splitext(filename)[0]
+        
+        # 親グループが指定されている場合、そのグループをアクティブにする
+        parent_restored = False
+        original_active_layer = None
+        if parent_group_name:
+            original_active_layer = self._set_active_layer_for_group_creation(parent_group_name)
+            parent_restored = True
+        
+        try:
+            # UCUPaintのy_open_image_to_layerを実行
+            print(f"🖼️ 画像ファイルからレイヤー作成: '{image_path}' → '{layer_name}'")
+            
+            result = bpy.ops.wm.y_open_image_to_layer(
+                files=[{"name": filename}],
+                directory=directory,
+                blend_type=blend_type,
+                **kwargs
+            )
+            
+            if result == {'FINISHED'}:
+                print(f"✅ 画像レイヤー作成成功: '{layer_name}'")
+                
+                # 作成されたレイヤーを取得
+                yp_result = find_active_yp_node(bpy.context)
+                if yp_result:
+                    yp_node, yp = yp_result
+                    if yp.layers:
+                        created_layer = yp.layers[0]  # 最新レイヤーは先頭
+                        
+                        # シンプルなBlender画像リネーム処理
+                        self._rename_blender_image_for_layer(filename, layer_name)
+                        
+                        print(f"✅ レイヤー作成完了: '{layer_name}'")
+                        
+                        return created_layer
+                else:
+                    print(f"⚠️ UCUPaintノード取得失敗")
+                
+                return True
+            else:
+                print(f"❌ 画像レイヤー作成失敗: {result}")
+                return None
+                
+        except Exception as e:
+            print(f"❌ 画像レイヤー作成エラー: {str(e)}")
+            raise ExternalAddonError(f"画像レイヤー作成エラー: {str(e)}")
+        finally:
+            # アクティブレイヤーを元に戻す
+            if parent_restored and original_active_layer is not None:
+                self._restore_active_layer(original_active_layer)
+    
     def add_new_layer_via_operator(self, layer_name, layer_type='IMAGE', 
                                    blend_type='MIX', image=None, solid_color=(1, 1, 1),
                                    uv_map='', width=1024, height=1024, allow_duplicate=False, 
@@ -316,96 +385,49 @@ class UcupaintImporter:
             return layer_module.add_new_layer(**default_params)
     
     def reset_ucupaint_to_clean_state(self, node_tree):
-        """ucupaintを完全にクリーンな状態にリセット"""
+        """ucupaintを完全にクリーンな状態にリセット（Operator使用）"""
         if not self.is_available():
             return False
         
+        import bpy
+        
         try:
             yp = node_tree.yp
-            print(f"🧹 UCUPaint完全リセット開始")
+            layer_count = len(yp.layers)
             
-            # 1. フラグを設定して更新を停止
-            yp.halt_update = True
-            yp.halt_reconnect = True
+            if layer_count == 0:
+                print("✅ レイヤーなし - リセット不要")
+                # Krita関連画像の削除のみ実行
+                self._cleanup_krita_images_from_data_blocks()
+                return True
             
-            # 2. 全レイヤーを削除（既に削除済みの場合もあるため確認）
-            if len(yp.layers) > 0:
-                print(f"📋 残存レイヤー {len(yp.layers)}個を削除中...")
-                layer_module = self._import_layer_module()
-                if hasattr(layer_module, 'remove_layer'):
-                    for i in range(len(yp.layers) - 1, -1, -1):
-                        try:
-                            layer_module.remove_layer(yp, i, remove_on_disk=False)
-                        except:
-                            pass
+            print(f"🧹 UCUPaintクリーンアップ開始: {layer_count}個のレイヤーを削除")
             
-            # 3. アクティブインデックスをリセット
-            yp.active_layer_index = -1
-            yp.active_channel_index = 0  # チャンネルは0から開始
-            yp.active_item_index = -1
-            
-            # 4. リストアイテムをクリア
-            yp.list_items.clear()
-            
-            # 5. ベイクターゲットをクリア
-            if hasattr(yp, 'bake_targets'):
-                yp.bake_targets.clear()
-                yp.active_bake_target_index = -1
-            
-            # 6. タイマープロパティをリセット
-            import bpy
-            if hasattr(bpy.context.window_manager, 'yptimer'):
-                timer = bpy.context.window_manager.yptimer
-                if hasattr(timer, 'reset'):
-                    timer.reset()
-            
-            # 7. プレビューモードをリセット
-            yp.preview_mode = False
-            yp.layer_preview_mode = False
-            yp.layer_preview_mode_type = 'LAYER'
-            
-            # 8. ベイク関連をリセット
-            yp.use_baked = False
-            yp.baked_uv_name = ''
-            yp.enable_baked_outside = False
-            
-            # 9. 各チャンネルの状態をリセット（チャンネル自体は残す）
-            for channel in yp.channels:
-                # モディファイアをクリア
-                if hasattr(channel, 'modifiers'):
-                    channel.modifiers.clear()
-                    channel.active_modifier_index = -1
+            # 全レイヤーをOperatorで削除（後ろから削除）
+            deleted_count = 0
+            while len(yp.layers) > 0:
+                # 最後のレイヤーをアクティブに
+                yp.active_layer_index = len(yp.layers) - 1
                 
-                # ベイク関連をリセット
-                channel.use_baked_vcol = False
-                channel.bake_to_vcol_name = ''
-                
-                # プレビュー関連をリセット
-                if hasattr(channel, 'preview_mode'):
-                    channel.preview_mode = False
+                # レイヤー削除Operatorを実行
+                try:
+                    result = bpy.ops.wm.y_remove_layer()
+                    
+                    if result == {'FINISHED'}:
+                        deleted_count += 1
+                        if deleted_count % 5 == 0:  # 進捗表示
+                            print(f"  削除中... [{deleted_count}/{layer_count}]")
+                    else:
+                        print(f"⚠️ レイヤー削除失敗: {result}")
+                        break
+                except Exception as e:
+                    print(f"⚠️ レイヤー削除エラー: {str(e)}")
+                    break
             
-            # 10. UV関連をリセット
-            if hasattr(yp, 'uvs'):
-                yp.uvs.clear()
-            
-            # 11. フラグをリセット
-            yp.refresh_tree = False
-            yp.sculpt_mode = False
-            
-            # 12. ゴミ箱をクリア
-            yp.trash = ''
-            
-            # 13. Krita関連画像を積極的に削除
+            # Krita関連画像も削除
             self._cleanup_krita_images_from_data_blocks()
             
-            # 14. 更新フラグを解除して再構築
-            yp.halt_reconnect = False
-            yp.halt_update = False
-            
-            # 15. ノードツリーを再構築
-            self.reconnect_and_rearrange_nodes(node_tree)
-            
-            print(f"✅ UCUPaint完全リセット完了")
+            print(f"✅ UCUPaintクリーンアップ完了: {deleted_count}個のレイヤーを削除")
             return True
             
         except Exception as e:
@@ -679,6 +701,84 @@ class UcupaintImporter:
         debug_info['available'] = self.is_available()
         
         return debug_info
+    
+    def _ensure_unique_layer_name(self, yp, preferred_name, exclude_layer=None):
+        """重複しないレイヤー名を確保"""
+        base_name = preferred_name
+        counter = 1
+        current_name = preferred_name
+        
+        while True:
+            # 同名のレイヤーが存在するかチェック（exclude_layerは除外）
+            name_exists = False
+            for layer in yp.layers:
+                if layer != exclude_layer and hasattr(layer, 'name') and layer.name == current_name:
+                    name_exists = True
+                    break
+            
+            if not name_exists:
+                return current_name
+            
+            # 重複している場合は番号を付ける
+            counter += 1
+            current_name = f"{base_name}_{counter:03d}"
+    
+    def _ensure_unique_image_name(self, preferred_name):
+        """Blender画像名の重複を回避"""
+        import bpy
+        
+        base_name = preferred_name
+        counter = 1
+        current_name = preferred_name
+        
+        while True:
+            # 同名の画像が存在するかチェック
+            if current_name not in bpy.data.images:
+                return current_name
+            
+            # 重複している場合は番号を付ける
+            counter += 1
+            current_name = f"{base_name}_{counter:03d}"
+    
+    
+    def _rename_blender_image_for_layer(self, source_filename, target_layer_name):
+        """Blender画像を目標レイヤー名にリネーム"""
+        try:
+            import bpy
+            import os
+            
+            # ソースファイル名から基本名を取得
+            if source_filename.endswith('.png'):
+                base_filename = os.path.splitext(source_filename)[0]
+            else:
+                base_filename = source_filename
+            
+            print(f"🔍 画像リネーム: '{base_filename}' → '{target_layer_name}'")
+            
+            # 候補画像を検索（部分一致）
+            candidates = []
+            for image in bpy.data.images:
+                if base_filename in image.name or image.name in base_filename:
+                    candidates.append(image)
+            
+            if candidates:
+                # 最新の画像（通常は最後に追加されたもの）を選択
+                target_image = candidates[-1]
+                old_name = target_image.name
+                
+                # 重複回避してリネーム
+                final_name = self._ensure_unique_image_name(target_layer_name)
+                target_image.name = final_name
+                
+                print(f"📝 画像リネーム成功: '{old_name}' → '{final_name}'")
+                return True
+            else:
+                print(f"⚠️ 対象画像未発見: ソースファイル '{base_filename}' に対応する画像なし")
+                return False
+                
+        except Exception as e:
+            print(f"❌ 画像リネームエラー: {str(e)}")
+            return False
 
 
 # グローバルインスタンス
