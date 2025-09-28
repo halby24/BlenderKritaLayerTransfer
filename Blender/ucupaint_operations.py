@@ -58,25 +58,13 @@ class KRITA_OT_import_group_layers(Operator):
 
         yp_node, yp = yp_result
 
-        # グループ切り替え検出とクリーンアップ
-        current_group_id = selected_layer.layer_id
-        is_group_change = self._detect_group_change(props, current_group_id)
-
-        # 既存レイヤーの重複チェック
+        # 既存レイヤーのクリーンアップ（常に実行）
         existing_layer_count = len(yp.layers)
         if existing_layer_count > 0:
-            print(f"ℹ️ 既存ucupaintレイヤー検出: {existing_layer_count}個")
-
-            if is_group_change and props.auto_cleanup_on_group_change:
-                cleanup_result = self._auto_cleanup_layers(yp, ucupaint, props)
-                if cleanup_result['cleaned_count'] > 0:
-                    print(f"🧹 グループ切り替え検出 - {cleanup_result['cleaned_count']}個のレイヤーを自動クリーンアップ")
-                    self.report({'INFO'}, f"グループ切り替え: 既存の{cleanup_result['cleaned_count']}個のレイヤーをクリーンアップしました")
-            elif is_group_change and not props.auto_cleanup_on_group_change:
-                print(f"ℹ️ グループ切り替え検出（自動クリーンアップ無効）: '{props.active_group_name}' → '{selected_layer.layer_name}'")
-                self.report({'WARNING'}, f"グループ切り替え検出: 既存{existing_layer_count}個のレイヤーが残っています（重複する可能性）")
-            elif not is_group_change:
-                print(f"ℹ️ 同じグループの更新モード: 既存{existing_layer_count}個のレイヤーが残っています（重複回避機能有効）")
+            print(f"🧹 既存レイヤーをクリーンアップ: {existing_layer_count}個")
+            cleanup_result = self._auto_cleanup_layers(yp, ucupaint, props)
+            if cleanup_result['cleaned_count'] > 0:
+                self.report({'INFO'}, f"{cleanup_result['cleaned_count']}個のレイヤーをクリーンアップしました")
 
         # グループ以下のレイヤーを収集
         group_layers = self._collect_group_children(props.krita_layers, selected_layer)
@@ -120,18 +108,6 @@ class KRITA_OT_import_group_layers(Operator):
         self.report({'INFO'}, f"グループ '{selected_layer.layer_name}' から {imported_count} 個のレイヤーをインポートしました")
         return {'FINISHED'}
 
-    def _detect_group_change(self, props, current_group_id):
-        """グループの切り替えを検出"""
-        # 初回インポートの場合
-        if not props.active_group_id:
-            return False
-
-        # 同じグループの場合（更新モード）
-        if props.active_group_id == current_group_id:
-            return False
-
-        # 異なるグループの場合（切り替え）
-        return True
 
     def _auto_cleanup_layers(self, yp, ucupaint_importer, props):
         """ucupaintレイヤーの自動クリーンアップ"""
@@ -307,13 +283,17 @@ class KRITA_OT_import_group_layers(Operator):
         print(f"🔄 レイヤー順序調整中（フラット）...")
         self._reorder_layers_flat(node_tree, hierarchy)
 
-        # 第3フェーズ: フラット構造の確認
-        print(f"🔍 フラット構造確認中...")
-        self._verify_flat_structure(node_tree, hierarchy)
+        # 第3フェーズ: レイヤー作成結果の確認
+        print(f"🔍 レイヤー作成結果確認中...")
+        self._verify_layer_creation(node_tree, hierarchy)
 
-        print(f"✅ フラット構造インポート完了: {imported_count}個のレイヤー")
+        # 第4フェーズ: グループ階層の構築
+        print(f"🏗️ グループ階層構築中...")
+        self._build_group_hierarchy(node_tree, hierarchy)
 
-        # 第4フェーズ: 最終整合性チェック（Operator使用時は大部分が自動処理済み）
+        print(f"✅ 階層構造インポート完了: {imported_count}個のレイヤー")
+
+        # 第5フェーズ: 最終整合性チェック（Operator使用時は大部分が自動処理済み）
         print(f"🔧 最終整合性チェック実行中...")
         try:
             # 注意: Operator使用により、個別レイヤーの処理は自動実行済み
@@ -391,7 +371,7 @@ class KRITA_OT_import_group_layers(Operator):
         return list(reversed(ordered))
     
     def _reorder_layers_flat(self, node_tree, hierarchy):
-        """フラットレイヤーの順序調整（簡単版）"""
+        """フラットレイヤーの順序調整（画像名ベース）"""
         yp = node_tree.yp
         
         # 目標順序：Kritaの元の順序（階層名前部分のみ）
@@ -399,20 +379,16 @@ class KRITA_OT_import_group_layers(Operator):
         
         print(f"🎯 目標レイヤー順序: {target_order}")
         
-        # 現在の順序を表示
-        current_order = [layer.name for layer in yp.layers]
+        # 現在の順序を表示（画像名ベース）
+        current_order = [self._get_layer_display_name(layer) for layer in yp.layers]
         print(f"📋 現在のレイヤー順序: {current_order}")
         
-        # 簡単な順序調整（名前ベース）
+        # 簡単な順序調整（画像名ベース）
         try:
             # 目標順序に合わせて一つずつ移動
             for target_index, target_name in enumerate(target_order):
-                # 現在のそのレイヤーの位置を見つける
-                current_index = -1
-                for i, layer in enumerate(yp.layers):
-                    if layer.name == target_name:
-                        current_index = i
-                        break
+                # 現在のそのレイヤーの位置を見つける（画像名で検索）
+                current_index = self._find_layer_index_by_name(yp, target_name)
                 
                 if current_index != -1 and current_index != target_index:
                     # レイヤーを目標位置に移動
@@ -422,34 +398,265 @@ class KRITA_OT_import_group_layers(Operator):
         except Exception as e:
             print(f"❌ フラットレイヤー順序調整エラー: {str(e)}")
     
-    def _verify_flat_structure(self, node_tree, hierarchy):
-        """フラット構造の確認"""
+    def _verify_layer_creation(self, node_tree, hierarchy):
+        """レイヤー作成結果の確認（UCUPaint標準仕様に準拠）"""
         yp = node_tree.yp
-        print(f"🔍 フラット構造確認開始 - レイヤー数: {len(yp.layers)}")
-        
-        # フラット構造: 全レイヤーの親参照確認
-        incorrect_count = 0
-        for i, layer in enumerate(yp.layers):
-            if layer.parent_idx != -1:
-                print(f"⚠️ 想定外の親参照: '{layer.name}' parent_idx={layer.parent_idx} (期待値: -1)")
-                incorrect_count += 1
-        
-        if incorrect_count > 0:
-            print(f"⚠️ {incorrect_count}個のレイヤーで想定外の親参照が発見されました")
-            print("ℹ️ UCUPaintのOperator使用時は自動的に正しく設定されるはずです")
-        else:
-            print(f"✅ 全レイヤーの親参照は正しく設定済み")
-        
-        # 全レイヤーを表示
-        print("🎯 作成されたレイヤー一覧:")
-        for i, layer in enumerate(yp.layers):
-            print(f"   [{i}] '{layer.name}' (parent_idx: {layer.parent_idx})")
+        print(f"🔍 レイヤー作成結果確認開始 - レイヤー数: {len(yp.layers)}")
         
         # 期待するレイヤー名
         expected_names = [layer_info['layer'].layer_name.split('/')[-1] for layer_info in hierarchy]
-        print(f"🎯 期待するレイヤー名: {expected_names}")
+        created_names = [self._get_layer_display_name(layer) for layer in yp.layers]
         
-        print(f"📊 フラット構造確認完了")
+        # レイヤー作成の成功確認
+        missing_layers = []
+        for expected_name in expected_names:
+            if expected_name not in created_names:
+                missing_layers.append(expected_name)
+        
+        if missing_layers:
+            print(f"⚠️ 未作成レイヤー: {missing_layers}")
+        else:
+            print(f"✅ 期待する全レイヤーが作成されました")
+        
+        # 作成されたレイヤーの一覧表示
+        print("🎯 作成されたレイヤー一覧:")
+        for i, layer in enumerate(yp.layers):
+            layer_type = "GROUP" if hasattr(layer, 'type') and layer.type == 'GROUP' else "IMAGE"
+            parent_info = f"parent_idx: {layer.parent_idx}" if layer.parent_idx != -1 else "ルートレイヤー"
+            display_name = self._get_layer_display_name(layer)
+            print(f"   [{i}] '{display_name}' (type: {layer_type}, {parent_info})")
+        
+        print(f"📊 レイヤー作成結果確認完了")
+
+    def _build_group_hierarchy(self, node_tree, hierarchy):
+        """フラット登録されたレイヤーをグループ階層に構築"""
+        yp = node_tree.yp
+        print(f"🏗️ グループ階層構築開始 - レイヤー数: {len(yp.layers)}")
+        
+        try:
+            # 各レイヤーの移動回数を計算
+            move_plan = self._calculate_move_plan(yp, hierarchy)
+            
+            if not move_plan:
+                print("📋 移動が必要なレイヤーがありません")
+                return
+            
+            # 移動計画を実行
+            self._execute_move_plan(yp, move_plan)
+            
+            # 構築後の階層構造を確認
+            self._verify_group_hierarchy(yp, hierarchy)
+            
+        except Exception as e:
+            print(f"❌ グループ階層構築エラー: {str(e)}")
+            import traceback
+            traceback.print_exc()
+
+    def _calculate_move_plan(self, yp, hierarchy):
+        """各レイヤーの移動回数を計算"""
+        move_plan = []
+        
+        print("🧮 移動計画計算中...")
+        
+        # 現在のレイヤー順序を取得（画像名ベース）
+        current_order = [self._get_layer_display_name(layer) for layer in yp.layers]
+        print(f"📋 現在の順序: {current_order}")
+        
+        # 各子レイヤーについて移動回数を計算
+        for layer_info in hierarchy:
+            parent_path = layer_info.get('parent_path')
+            if not parent_path:
+                continue  # ルートレイヤーはスキップ
+            
+            layer_name = layer_info['layer'].layer_name.split('/')[-1]
+            parent_name = parent_path.split('/')[-1]
+            
+            # 現在の位置を取得
+            child_idx = self._find_layer_index_by_name(yp, layer_name)
+            parent_idx = self._find_layer_index_by_name(yp, parent_name)
+            
+            if child_idx == -1 or parent_idx == -1:
+                print(f"⚠️ レイヤー未発見: child='{layer_name}' parent='{parent_name}'")
+                continue
+            
+            # 親グループチェック
+            parent_layer = yp.layers[parent_idx]
+            if parent_layer.type != 'GROUP':
+                print(f"⚠️ 親レイヤーがグループではありません: '{parent_name}'")
+                continue
+            
+            # 移動回数を計算（子→親までの距離）
+            if child_idx > parent_idx:
+                # 子が親より下にある場合、上に移動
+                move_count = child_idx - parent_idx
+                direction = 'UP'
+            else:
+                # 子が親より上にある場合、下に移動
+                move_count = parent_idx - child_idx  
+                direction = 'DOWN'
+            
+            move_info = {
+                'layer_name': layer_name,
+                'parent_name': parent_name,
+                'child_idx': child_idx,
+                'parent_idx': parent_idx,
+                'move_count': move_count,
+                'direction': direction
+            }
+            move_plan.append(move_info)
+            
+            print(f"📝 計画: '{layer_name}' → '{parent_name}' ({move_count}回{direction})")
+        
+        # 移動順序を最適化（親に近い子から先に移動）
+        move_plan.sort(key=lambda x: x['move_count'])
+        
+        print(f"📋 移動計画完了: {len(move_plan)}個のレイヤー")
+        return move_plan
+
+    def _execute_move_plan(self, yp, move_plan):
+        """移動計画を実行"""
+        print("🚀 移動計画実行開始...")
+        
+        total_moves = 0
+        success_count = 0
+        
+        for move_info in move_plan:
+            layer_name = move_info['layer_name']
+            parent_name = move_info['parent_name']
+            move_count = move_info['move_count']
+            direction = move_info['direction']
+            
+            print(f"📦 実行中: '{layer_name}' → '{parent_name}' ({move_count}回{direction})")
+            
+            # 現在の子レイヤー位置を再取得（前の移動で位置が変わっている可能性）
+            child_idx = self._find_layer_index_by_name(yp, layer_name)
+            if child_idx == -1:
+                print(f"⚠️ レイヤー未発見: '{layer_name}'")
+                continue
+            
+            # レイヤーをアクティブに設定
+            original_active = yp.active_layer_index
+            yp.active_layer_index = child_idx
+            
+            # 指定回数だけ移動
+            success = True
+            for i in range(move_count):
+                try:
+                    result = bpy.ops.wm.y_move_in_out_layer_group(direction=direction)
+                    total_moves += 1
+                    
+                    if result != {'FINISHED'}:
+                        print(f"❌ 移動失敗 {i+1}/{move_count}: '{layer_name}' (結果: {result})")
+                        success = False
+                        break
+                    else:
+                        print(f"  ✓ 移動 {i+1}/{move_count} 完了")
+                        
+                except Exception as e:
+                    print(f"❌ 移動エラー {i+1}/{move_count}: '{layer_name}' - {str(e)}")
+                    success = False
+                    break
+            
+            if success:
+                success_count += 1
+                print(f"✅ '{layer_name}' → '{parent_name}' 完了")
+            
+            # アクティブレイヤーを復元
+            try:
+                if 0 <= original_active < len(yp.layers):
+                    yp.active_layer_index = original_active
+            except:
+                pass
+        
+        print(f"🎯 移動計画実行完了: 成功 {success_count}/{len(move_plan)}, 総移動回数 {total_moves}")
+
+    def _get_layer_display_name(self, layer):
+        """レイヤーの表示名を取得（画像名優先・統一インターフェイス使用）"""
+        # グループレイヤーの場合はlayer.nameを使用
+        if hasattr(layer, 'type') and layer.type == 'GROUP':
+            return layer.name
+        
+        # 画像レイヤーの場合は統一インターフェイスで画像名を取得
+        try:
+            ucupaint = get_ucupaint_importer()
+            if ucupaint.is_available():
+                image = ucupaint.get_layer_image(layer)
+                if image:
+                    return image.name
+        except Exception as e:
+            print(f"⚠️ 統一インターフェイス画像名取得エラー: {str(e)}")
+        
+        # フォールバック: layer.name
+        return layer.name if hasattr(layer, 'name') else "不明"
+
+    def _find_layer_index_by_name(self, yp, layer_name):
+        """レイヤー名でインデックスを検索（画像名も考慮）"""
+        for i, layer in enumerate(yp.layers):
+            display_name = self._get_layer_display_name(layer)
+            if display_name == layer_name:
+                return i
+        return -1
+
+
+    def _verify_group_hierarchy(self, yp, hierarchy):
+        """構築されたグループ階層を確認"""
+        print(f"🔍 グループ階層確認開始")
+        
+        correct_count = 0
+        incorrect_count = 0
+        
+        for layer_info in hierarchy:
+            layer_name = layer_info['layer'].layer_name.split('/')[-1]
+            parent_path = layer_info.get('parent_path')
+            
+            # レイヤーを検索
+            layer_idx = self._find_layer_index_by_name(yp, layer_name)
+            if layer_idx == -1:
+                print(f"❌ レイヤー未発見: '{layer_name}'")
+                incorrect_count += 1
+                continue
+                
+            layer = yp.layers[layer_idx]
+            
+            if parent_path:
+                # 親があるべきレイヤー
+                expected_parent_name = parent_path.split('/')[-1]
+                
+                if layer.parent_idx != -1:
+                    parent_layer = yp.layers[layer.parent_idx]
+                    actual_parent_name = parent_layer.name
+                    
+                    if actual_parent_name == expected_parent_name:
+                        print(f"✅ 階層正常: '{layer_name}' → 親 '{actual_parent_name}'")
+                        correct_count += 1
+                    else:
+                        print(f"❌ 階層不正: '{layer_name}' → 期待親 '{expected_parent_name}', 実際親 '{actual_parent_name}'")
+                        incorrect_count += 1
+                else:
+                    print(f"❌ 親なし: '{layer_name}' → 期待親 '{expected_parent_name}'")
+                    incorrect_count += 1
+            else:
+                # ルートレイヤー
+                if layer.parent_idx == -1:
+                    print(f"✅ ルートレイヤー: '{layer_name}'")
+                    correct_count += 1
+                else:
+                    parent_layer = yp.layers[layer.parent_idx]
+                    print(f"❌ 想定外の親: '{layer_name}' → 親 '{parent_layer.name}' (ルートであるべき)")
+                    incorrect_count += 1
+        
+        print(f"📊 グループ階層確認結果: 正常 {correct_count}, 異常 {incorrect_count}")
+        
+        # 全レイヤーの最終状態を表示
+        print("🎯 最終レイヤー構造:")
+        for i, layer in enumerate(yp.layers):
+            parent_info = "ルート"
+            if layer.parent_idx != -1:
+                parent_layer = yp.layers[layer.parent_idx]
+                parent_display_name = self._get_layer_display_name(parent_layer)
+                parent_info = f"親: {parent_display_name}"
+            display_name = self._get_layer_display_name(layer)
+            print(f"   [{i}] '{display_name}' ({parent_info})")
 
     def _verify_hierarchy_relationships(self, node_tree, hierarchy):
         """Operator使用時の階層関係を確認（設定は行わない）"""
@@ -522,11 +729,6 @@ class KRITA_OT_import_group_layers(Operator):
             )
 
             if layer:
-                # フラット構造確認
-                if parent_group_name is None and hasattr(layer, 'parent_idx'):
-                    if layer.parent_idx != -1:
-                        print(f"⚠️ Group Layerの親参照が想定外: '{layer_name}' parent_idx={layer.parent_idx}")
-                    
                 print(f"✅ Group Layer作成: '{layer_name}'")
 
                 # 作成済みグループ名マップに登録（階層用）
@@ -560,9 +762,12 @@ class KRITA_OT_import_group_layers(Operator):
                             yp_node, yp = yp_result
                             for layer in yp.layers:
                                 if hasattr(layer, 'name') and layer.name == layer_name:
-                                    if hasattr(layer, 'image'):
-                                        layer.image = existing_image
-                                        print(f"✅ 既存ucupaintレイヤーの画像更新: '{layer_name}'")
+                                    # 統一インターフェイスで現在の画像を確認
+                                    current_image = ucupaint_importer.get_layer_image(layer)
+                                    if current_image != existing_image:
+                                        print(f"📷 既存レイヤー画像不一致: 現在='{current_image.name if current_image else 'なし'}', 期待='{existing_image.name}'")
+                                    else:
+                                        print(f"✅ 既存ucupaintレイヤーの画像確認: '{layer_name}'")
                                     return layer
                         return None
                     else:
@@ -605,17 +810,19 @@ class KRITA_OT_import_group_layers(Operator):
                     print(f"❌ 画像レイヤー作成失敗: '{layer_name}'")
                     return None
 
-                # 作成されたレイヤーの画像にKritaレイヤーIDを設定
-                if layer and hasattr(layer, 'image') and layer.image:
-                    layer.image['krita_layer_id'] = layer_item.layer_id
-                    layer.image['krita_layer_path'] = layer_item.layer_name
+                # 作成されたレイヤーの画像にKritaレイヤーIDを設定（統一インターフェイス使用）
+                if layer:
+                    ucupaint = get_ucupaint_importer()
+                    if ucupaint.is_available():
+                        image = ucupaint.get_layer_image(layer)
+                        if image:
+                            image['krita_layer_id'] = layer_item.layer_id
+                            image['krita_layer_path'] = layer_item.layer_name
+                            print(f"📋 Kritaメタデータ設定: '{image.name}'")
+                        else:
+                            print(f"⚠️ レイヤー '{layer_name}' の画像が見つかりません")
 
             if layer:
-                # フラット構造確認
-                if parent_group_name is None and hasattr(layer, 'parent_idx'):
-                    if layer.parent_idx != -1:
-                        print(f"⚠️ Paint Layerの親参照が想定外: '{layer_name}' parent_idx={layer.parent_idx}")
-                    
                 print(f"✅ Paint Layer作成: '{layer_name}'")
 
             return layer

@@ -168,8 +168,8 @@ class UcupaintImporter:
                     if yp.layers:
                         created_layer = yp.layers[0]  # 最新レイヤーは先頭
                         
-                        # シンプルなBlender画像リネーム処理
-                        self._rename_blender_image_for_layer(filename, layer_name)
+                        # UCUPaintのget_layer_sourceを使用して画像を取得・リネーム
+                        self._rename_layer_image_direct(created_layer, layer_name)
                         
                         print(f"✅ レイヤー作成完了: '{layer_name}'")
                         
@@ -268,9 +268,14 @@ class UcupaintImporter:
                         created_layer = yp.layers[0]  # 最新レイヤーは先頭に追加される
                         
                         # 画像レイヤーで画像が指定されている場合は画像を設定
-                        if layer_type == 'IMAGE' and image and hasattr(created_layer, 'image'):
-                            created_layer.image = image
-                            print(f"📷 画像設定完了: '{image.name}'")
+                        if layer_type == 'IMAGE' and image:
+                            # 統一インターフェイスで既存画像を確認
+                            current_image = self.get_layer_image(created_layer)
+                            if current_image != image:
+                                # 直接設定は推奨されないため、ログのみ
+                                print(f"📷 画像設定要求: '{image.name}' (現在: '{current_image.name if current_image else 'なし'}')")
+                            else:
+                                print(f"📷 画像設定済み: '{image.name}'")
                         
                         return created_layer
                 
@@ -741,43 +746,78 @@ class UcupaintImporter:
             current_name = f"{base_name}_{counter:03d}"
     
     
-    def _rename_blender_image_for_layer(self, source_filename, target_layer_name):
-        """Blender画像を目標レイヤー名にリネーム"""
+    def get_layer_image(self, layer):
+        """UCUPaintレイヤーから画像を取得（統一インターフェイス）"""
+        try:
+            # UCUPaintのget_layer_sourceを使用
+            common_module = self._import_common_module()
+            if not hasattr(common_module, 'get_layer_source'):
+                return None
+            
+            source_node = common_module.get_layer_source(layer)
+            if source_node and hasattr(source_node, 'image'):
+                return source_node.image
+            
+            return None
+            
+        except Exception as e:
+            print(f"⚠️ レイヤー画像取得エラー: {str(e)}")
+            return None
+
+    def _rename_layer_image_direct(self, layer, target_layer_name):
+        """UCUPaintレイヤーから直接画像を取得してリネーム"""
+        try:
+            # 統一インターフェイスで画像を取得
+            image = self.get_layer_image(layer)
+            if not image:
+                print(f"⚠️ レイヤー '{getattr(layer, 'name', 'unknown')}' に画像が関連付けられていません")
+                return self._rename_blender_image_for_layer_fallback(target_layer_name)
+            
+            old_name = image.name
+            
+            # 重複回避してリネーム
+            final_name = self._ensure_unique_image_name(target_layer_name)
+            image.name = final_name
+            
+            print(f"📝 画像リネーム成功: '{old_name}' → '{final_name}' (UCUPaint直接取得)")
+            return True
+            
+        except Exception as e:
+            print(f"❌ UCUPaint直接画像リネームエラー: {str(e)}")
+            # フォールバック: 従来の方法
+            return self._rename_blender_image_for_layer_fallback(target_layer_name)
+
+    def _rename_blender_image_for_layer_fallback(self, target_layer_name):
+        """フォールバック: 最新の画像をリネーム"""
         try:
             import bpy
-            import os
             
-            # ソースファイル名から基本名を取得
-            if source_filename.endswith('.png'):
-                base_filename = os.path.splitext(source_filename)[0]
-            else:
-                base_filename = source_filename
+            print(f"🔍 フォールバック画像リネーム: 最新画像 → '{target_layer_name}'")
             
-            print(f"🔍 画像リネーム: '{base_filename}' → '{target_layer_name}'")
-            
-            # 候補画像を検索（部分一致）
-            candidates = []
-            for image in bpy.data.images:
-                if base_filename in image.name or image.name in base_filename:
-                    candidates.append(image)
-            
-            if candidates:
-                # 最新の画像（通常は最後に追加されたもの）を選択
-                target_image = candidates[-1]
-                old_name = target_image.name
+            # 最新の画像を取得（通常は最後に追加されたもの）
+            if bpy.data.images:
+                target_image = None
+                for image in reversed(bpy.data.images):
+                    # 一時画像や特殊画像をスキップ
+                    if not image.name.startswith('Render Result') and not image.name.startswith('Viewer Node'):
+                        target_image = image
+                        break
                 
-                # 重複回避してリネーム
-                final_name = self._ensure_unique_image_name(target_layer_name)
-                target_image.name = final_name
-                
-                print(f"📝 画像リネーム成功: '{old_name}' → '{final_name}'")
-                return True
-            else:
-                print(f"⚠️ 対象画像未発見: ソースファイル '{base_filename}' に対応する画像なし")
-                return False
+                if target_image:
+                    old_name = target_image.name
+                    
+                    # 重複回避してリネーム
+                    final_name = self._ensure_unique_image_name(target_layer_name)
+                    target_image.name = final_name
+                    
+                    print(f"📝 フォールバック画像リネーム成功: '{old_name}' → '{final_name}'")
+                    return True
+            
+            print(f"⚠️ リネーム対象画像なし")
+            return False
                 
         except Exception as e:
-            print(f"❌ 画像リネームエラー: {str(e)}")
+            print(f"❌ フォールバック画像リネームエラー: {str(e)}")
             return False
 
 
