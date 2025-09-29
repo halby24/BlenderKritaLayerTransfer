@@ -84,19 +84,9 @@ class KRITA_OT_import_group_layers(Operator):
             # 階層構造を考慮したインポート
             imported_count = self._import_hierarchy_to_ucupaint(context, group_layers, yp_node.node_tree, ucupaint)
         finally:
-            # 更新を再開して標準フローに準拠した後処理を実行
-            yp.halt_reconnect = False  # 先にreconnectフラグを解除
-            yp.halt_update = False     # その後updateフラグを解除
-
-            # ucupaintの標準フロー準拠: 全体レベルの後処理
-            ucupaint.reconnect_and_rearrange_nodes(yp_node.node_tree)
-
-            # 全体的な整合性チェック（標準フローで必須）
-            ucupaint.check_start_end_nodes(yp_node.node_tree)
-
-            # 全レイヤーのチャンネル整合性チェック
-            for layer in yp.layers:
-                ucupaint.check_layer_channels_and_nodes(layer)
+            # 更新フラグを解除してUCUPaintの標準動作に戻す
+            yp.halt_reconnect = False
+            yp.halt_update = False
 
         # アクティブグループ情報を保存
         props.active_group_id = selected_layer.layer_id
@@ -730,6 +720,7 @@ class KRITA_OT_import_group_layers(Operator):
 
             if layer:
                 print(f"✅ Group Layer作成: '{layer_name}'")
+                
 
                 # 作成済みグループ名マップに登録（階層用）
                 if hasattr(self, '_created_groups'):
@@ -745,44 +736,8 @@ class KRITA_OT_import_group_layers(Operator):
             return None
 
     def _create_paint_layer_simple(self, context, layer_item, layer_name, node_tree, ucupaint_importer, parent_group_name=None):
-        """Paint Layerを作成"""
+        """Paint Layerを作成（クリーンアップ後の新規作成専用）"""
         try:
-            # 既存画像をチェック
-            existing_image = self._find_existing_image_by_krita_id(layer_item.layer_id)
-
-            if existing_image:
-                # 既存画像を使用（既存レイヤーがあるかもチェック）
-                if self._update_existing_image(context, layer_item, existing_image):
-                    # 同名のucupaintレイヤーが既に存在するかチェック
-                    if ucupaint_importer.check_layer_name_exists(layer_name):
-                        print(f"⚠️ 同名ucupaintレイヤーが既に存在: '{layer_name}' - 既存レイヤーを更新")
-                        # 既存レイヤーの画像を更新
-                        yp_result = find_active_yp_node(context)
-                        if yp_result:
-                            yp_node, yp = yp_result
-                            for layer in yp.layers:
-                                if hasattr(layer, 'name') and layer.name == layer_name:
-                                    # 統一インターフェイスで現在の画像を確認
-                                    current_image = ucupaint_importer.get_layer_image(layer)
-                                    if current_image != existing_image:
-                                        print(f"📷 既存レイヤー画像不一致: 現在='{current_image.name if current_image else 'なし'}', 期待='{existing_image.name}'")
-                                    else:
-                                        print(f"✅ 既存ucupaintレイヤーの画像確認: '{layer_name}'")
-                                    return layer
-                        return None
-                    else:
-                        # 新規ucupaintレイヤーを作成
-                        layer = ucupaint_importer.add_new_layer(
-                            group_tree=node_tree,
-                            layer_name=layer_name,
-                            layer_type='IMAGE',
-                            image=existing_image,
-                            use_operator=True,
-                            parent_group_name=parent_group_name
-                        )
-                        return layer
-                return None
-
             # 画像ファイルから直接レイヤー作成
             image_path = self._get_layer_image_path(context, layer_item)
             if not image_path:
@@ -824,6 +779,7 @@ class KRITA_OT_import_group_layers(Operator):
 
             if layer:
                 print(f"✅ Paint Layer作成: '{layer_name}'")
+                
 
             return layer
 
@@ -832,6 +788,7 @@ class KRITA_OT_import_group_layers(Operator):
             import traceback
             traceback.print_exc()
             return None
+
 
     def _build_hierarchy_structure(self, group_layers):
         """Kritaの階層構造を解析してインポート順序を決定（Kritaの元の順序を保持）"""
@@ -861,52 +818,6 @@ class KRITA_OT_import_group_layers(Operator):
 
 
 
-    def _find_existing_image_by_krita_id(self, krita_layer_id):
-        """KritaレイヤーIDで既存画像を検索"""
-        for image in bpy.data.images:
-            if hasattr(image, 'get') and image.get('krita_layer_id') == krita_layer_id:
-                return image
-        return None
-
-    def _update_existing_image(self, context, layer_item, existing_image):
-        """既存画像を更新（Kritaから新しい画像データをリロード）"""
-        try:
-            print(f"🔄 既存画像更新中: '{existing_image.name}'")
-
-            # Kritaから最新の画像データを取得
-            image_path = self._get_layer_image_path(context, layer_item)
-            if not image_path:
-                print(f"❌ 更新用画像パス取得失敗: '{layer_item.layer_name}'")
-                return False
-
-            print(f"✅ 更新用画像パス取得成功: {image_path}")
-
-            # 既存画像のファイルパスを更新してリロード
-            existing_image.filepath = image_path
-
-            # 相対パスに変換
-            if bpy.data.filepath != '':
-                try:
-                    existing_image.filepath = bpy.path.relpath(existing_image.filepath)
-                except:
-                    pass
-
-            # 画像をリロード
-            existing_image.reload()
-
-            # カスタムプロパティを更新
-            existing_image['krita_layer_id'] = layer_item.layer_id
-            existing_image['krita_layer_path'] = layer_item.layer_name
-
-            print(f"✅ 既存画像更新完了: '{existing_image.name}'")
-            self.report({'INFO'}, f"既存画像 '{existing_image.name}' を更新しました")
-
-            return True
-
-        except Exception as e:
-            print(f"❌ 既存画像更新エラー: {str(e)}")
-            self.report({'WARNING'}, f"既存画像 '{existing_image.name}' の更新に失敗: {str(e)}")
-            return False
 
 
     def _get_layer_image_path(self, context, layer_item):

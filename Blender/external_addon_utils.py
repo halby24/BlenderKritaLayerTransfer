@@ -34,19 +34,34 @@ class UcupaintImporter:
     def __init__(self):
         self._cached_modules = {}
         self._is_available = None
+        self._init_modules()
+    
+    def _init_modules(self):
+        """初期化時に必要なモジュールをまとめて取得"""
+        try:
+            # 必要なモジュールを事前に取得してチェック
+            self._import_layer_module()
+            self._import_common_module()
+            self._is_available = True
+            print("✅ UCUPaintモジュールの初期化完了")
+        except ImportError as e:
+            self._is_available = False
+            raise ExternalAddonError(f"UCUPaintモジュールの初期化に失敗: {e}")
     
     def is_available(self) -> bool:
         """ucupaintが利用可能かチェック"""
-        if self._is_available is not None:
-            return self._is_available
+        return self._is_available
+    
+    def _get_module_function(self, module_name: str, function_name: str):
+        """モジュールから関数を安全に取得"""
+        if module_name not in self._cached_modules:
+            raise ExternalAddonError(f"モジュール '{module_name}' が初期化されていません")
         
-        try:
-            self._import_layer_module()
-            self._is_available = True
-            return True
-        except ImportError:
-            self._is_available = False
-            return False
+        module = self._cached_modules[module_name]
+        if not hasattr(module, function_name):
+            raise ExternalAddonError(f"モジュール '{module_name}' に関数 '{function_name}' が見つかりません")
+        
+        return getattr(module, function_name)
     
     def _import_layer_module(self):
         """Layerモジュールをインポート（優先順位付き）"""
@@ -94,32 +109,6 @@ class UcupaintImporter:
         
         raise ImportError(f"ucupaintのcommonモジュールが見つかりません: {last_error}")
     
-    def check_layer_name_exists(self, layer_name):
-        """指定した名前のレイヤーが既に存在するかチェック"""
-        yp_result = find_active_yp_node(bpy.context)
-        if not yp_result:
-            return False
-        
-        yp_node, yp = yp_result
-        for layer in yp.layers:
-            if hasattr(layer, 'name') and layer.name == layer_name:
-                return True
-        return False
-    
-    def generate_unique_layer_name(self, base_name):
-        """重複しないレイヤー名を生成"""
-        if not self.check_layer_name_exists(base_name):
-            return base_name
-        
-        counter = 1
-        while True:
-            candidate_name = f"{base_name}_{counter:03d}"
-            if not self.check_layer_name_exists(candidate_name):
-                return candidate_name
-            counter += 1
-            if counter > 999:  # 無限ループ防止
-                import time
-                return f"{base_name}_{int(time.time()) % 10000}"
     
     def add_new_layer_from_image_file(self, image_path, layer_name=None, 
                                       blend_type='MIX', parent_group_name=None, **kwargs):
@@ -161,15 +150,21 @@ class UcupaintImporter:
             if result == {'FINISHED'}:
                 print(f"✅ 画像レイヤー作成成功: '{layer_name}'")
                 
-                # 作成されたレイヤーを取得
+                # 作成されたレイヤーを取得（常に先頭のレイヤー）
                 yp_result = find_active_yp_node(bpy.context)
                 if yp_result:
                     yp_node, yp = yp_result
                     if yp.layers:
-                        created_layer = yp.layers[0]  # 最新レイヤーは先頭
+                        # 新規作成されたレイヤーは常に先頭（index 0）
+                        created_layer = yp.layers[0]
+                        print(f"📍 先頭レイヤー取得: '{getattr(created_layer, 'name', 'unknown')}' (type: {getattr(created_layer, 'type', 'unknown')})")
                         
-                        # UCUPaintのget_layer_sourceを使用して画像を取得・リネーム
-                        self._rename_layer_image_direct(created_layer, layer_name)
+                        # 画像レイヤーの場合のみリネーム処理
+                        if not (hasattr(created_layer, 'type') and created_layer.type == 'GROUP'):
+                            # UCUPaintのget_layer_sourceを使用して画像を取得・リネーム
+                            self._rename_layer_image_direct(created_layer, layer_name)
+                        else:
+                            print(f"📁 グループレイヤーのためリネームスキップ: '{getattr(created_layer, 'name', 'unknown')}'")
                         
                         print(f"✅ レイヤー作成完了: '{layer_name}'")
                         
@@ -204,11 +199,7 @@ class UcupaintImporter:
         
         import bpy
         
-        # 重複チェックと名前の調整
-        original_name = layer_name
-        if not allow_duplicate and self.check_layer_name_exists(layer_name):
-            layer_name = self.generate_unique_layer_name(layer_name)
-            print(f"🔄 レイヤー名重複検出: '{original_name}' → '{layer_name}'")
+        # クリーンアップ後のため重複チェックは不要
         
         # Blender画像データブロックの重複チェックと処理
         adjusted_name = self._handle_duplicate_image_data(layer_name, layer_type)
@@ -386,7 +377,7 @@ class UcupaintImporter:
             # kwargsで上書き
             default_params.update(kwargs)
             
-            layer_module = self._import_layer_module()
+            layer_module = self._cached_modules['Layer']
             return layer_module.add_new_layer(**default_params)
     
     def reset_ucupaint_to_clean_state(self, node_tree):
@@ -540,86 +531,6 @@ class UcupaintImporter:
         except Exception as e:
             print(f"⚠️ Krita画像クリーンアップエラー: {str(e)}")
     
-    def reconnect_and_rearrange_nodes(self, node_tree):
-        """ucupaintのノードツリーを再接続・再配置"""
-        if not self.is_available():
-            return False
-        
-        try:
-            common_module = self._import_common_module()
-            
-            # ノード再接続
-            if hasattr(common_module, 'reconnect_yp_nodes'):
-                common_module.reconnect_yp_nodes(node_tree)
-            
-            # ノード再配置  
-            if hasattr(common_module, 'rearrange_yp_nodes'):
-                common_module.rearrange_yp_nodes(node_tree)
-            
-            return True
-        except Exception as e:
-            print(f"⚠️ ノード再接続・再配置エラー: {str(e)}")
-            return False
-    
-    def check_layer_channels_and_nodes(self, layer):
-        """レイヤーチャンネルのI/Oとノードをチェック"""
-        if not self.is_available():
-            return False
-        
-        try:
-            layer_module = self._import_layer_module()
-            if hasattr(layer_module, 'check_all_layer_channel_io_and_nodes'):
-                layer_module.check_all_layer_channel_io_and_nodes(layer)
-                return True
-        except Exception as e:
-            print(f"⚠️ レイヤーチャンネルチェックエラー: {str(e)}")
-        
-        return False
-    
-    def check_start_end_nodes(self, node_tree):
-        """開始・終了ルートチャンネルノードをチェック"""
-        if not self.is_available():
-            return False
-        
-        try:
-            layer_module = self._import_layer_module()
-            if hasattr(layer_module, 'check_start_end_root_ch_nodes'):
-                layer_module.check_start_end_root_ch_nodes(node_tree)
-                return True
-        except Exception as e:
-            print(f"⚠️ 開始・終了ノードチェックエラー: {str(e)}")
-        
-        return False
-    
-    def reconnect_layer_nodes(self, layer):
-        """個別レイヤーのノードを再接続"""
-        if not self.is_available():
-            return False
-        
-        try:
-            layer_module = self._import_layer_module()
-            if hasattr(layer_module, 'reconnect_layer_nodes'):
-                layer_module.reconnect_layer_nodes(layer)
-                return True
-        except Exception as e:
-            print(f"⚠️ レイヤーノード再接続エラー: {str(e)}")
-        
-        return False
-    
-    def rearrange_layer_nodes(self, layer):
-        """個別レイヤーのノードを再配置"""
-        if not self.is_available():
-            return False
-        
-        try:
-            layer_module = self._import_layer_module()
-            if hasattr(layer_module, 'rearrange_layer_nodes'):
-                layer_module.rearrange_layer_nodes(layer)
-                return True
-        except Exception as e:
-            print(f"⚠️ レイヤーノード再配置エラー: {str(e)}")
-        
-        return False
     
     def find_yp_node(self, material) -> Optional[Any]:
         """マテリアル内でY Paintノードを検索"""
@@ -748,25 +659,52 @@ class UcupaintImporter:
     
     def get_layer_image(self, layer):
         """UCUPaintレイヤーから画像を取得（統一インターフェイス）"""
+        layer_name = getattr(layer, 'name', 'unknown')
+        layer_type = getattr(layer, 'type', 'unknown')
+        
         try:
             # UCUPaintのget_layer_sourceを使用
-            common_module = self._import_common_module()
-            if not hasattr(common_module, 'get_layer_source'):
+            get_layer_source = self._get_module_function('common', 'get_layer_source')
+            source_node = get_layer_source(layer)
+            
+            if source_node is None:
+                # グループレイヤーの場合は正常
+                if layer_type == 'GROUP':
+                    return None
+                print(f"⚠️ source_nodeがNone - レイヤー '{layer_name}' (type: {layer_type}) にソースノードが見つかりません")
                 return None
             
-            source_node = common_module.get_layer_source(layer)
-            if source_node and hasattr(source_node, 'image'):
-                return source_node.image
+            if not hasattr(source_node, 'image'):
+                # GROUP_INPUTノードの場合は正常（グループレイヤー）
+                node_type = getattr(source_node, 'type', 'unknown')
+                if node_type == 'GROUP_INPUT':
+                    return None
+                print(f"⚠️ source_nodeにimage属性がありません - レイヤー '{layer_name}', ノードタイプ: {node_type}")
+                return None
             
-            return None
+            image = source_node.image
+            
+            if image is None:
+                print(f"⚠️ source_node.imageがNone - レイヤー '{layer_name}' に画像が設定されていません")
+                return None
+            
+            # 成功時はデバッグ出力なし（簡潔に）
+            return image
             
         except Exception as e:
-            print(f"⚠️ レイヤー画像取得エラー: {str(e)}")
+            print(f"❌ レイヤー画像取得エラー (レイヤー: '{layer_name}'): {str(e)}")
+            import traceback
+            traceback.print_exc()
             return None
 
     def _rename_layer_image_direct(self, layer, target_layer_name):
         """UCUPaintレイヤーから直接画像を取得してリネーム"""
         try:
+            # グループレイヤーの場合は画像リネームをスキップ
+            if hasattr(layer, 'type') and layer.type == 'GROUP':
+                print(f"📁 グループレイヤー '{getattr(layer, 'name', 'unknown')}' は画像リネーム対象外")
+                return True
+            
             # 統一インターフェイスで画像を取得
             image = self.get_layer_image(layer)
             if not image:
