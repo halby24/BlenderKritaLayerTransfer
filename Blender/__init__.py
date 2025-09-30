@@ -17,8 +17,7 @@ from bpy.types import Operator, PropertyGroup, AddonPreferences
 from .krita_xmlrpc_client import KritaXMLRPCClient, KritaServerError, KritaConnectionError
 from .ui_panels import ui_classes
 from .layer_operators import layer_operator_classes
-from . import external_addon_utils
-import threading
+import sys
 
 bl_info = {
     "name": "Blender Krita Layer Transfer",
@@ -36,17 +35,17 @@ bl_info = {
 class KritaTransferPreferences(AddonPreferences):
     """アドオンのPreferences設定"""
     bl_idname = __name__
-    
+
     debug_mode: BoolProperty(
         name="Debug Mode",
         description="デバッグ情報を表示（接続時の詳細な時間計測など）",
         default=False
     )
-    
+
     def draw(self, context):
         layout = self.layout
         layout.prop(self, "debug_mode")
-        
+
         if self.debug_mode:
             layout.label(text="デバッグモード有効: 詳細な接続情報が表示されます", icon='INFO')
 
@@ -60,7 +59,7 @@ class KritaLayerItem(PropertyGroup):
     width: IntProperty(name="Width", default=0)
     height: IntProperty(name="Height", default=0)
     blend_mode: StringProperty(name="Blend Mode", default="normal")
-    
+
     # 新しいフィールド
     layer_type: StringProperty(name="Layer Type", default="paintlayer")
     depth: IntProperty(name="Depth", default=0, min=0)
@@ -102,7 +101,7 @@ class KritaTransferProperties(PropertyGroup):
     # Kritaレイヤー一覧
     krita_layers: CollectionProperty(type=KritaLayerItem)
     selected_layer_index: IntProperty(default=-1)
-    
+
     # UIモード切り替え
     ui_mode: EnumProperty(
         name="UI Mode",
@@ -113,33 +112,32 @@ class KritaTransferProperties(PropertyGroup):
         ],
         default='SIMPLE'
     )
-    
+
     # アクティブグループ管理
     active_group_id: StringProperty(
         name="Active Group ID",
         description="最後にインポートしたアクティブグループのレイヤーID",
         default=""
     )
-    
+
     active_group_name: StringProperty(
         name="Active Group Name",
         description="最後にインポートしたアクティブグループ名",
         default=""
     )
-    
+
     active_group_path: StringProperty(
         name="Active Group Path",
         description="最後にインポートしたアクティブグループの階層パス",
         default=""
     )
-    
+
     # 自動クリーンアップ設定
     auto_cleanup_on_group_change: BoolProperty(
         name="Auto Cleanup on Group Change",
         description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
         default=True
     )
-
 
 
 def create_client(host: str, port: int) -> KritaXMLRPCClient:
@@ -150,23 +148,23 @@ def create_client(host: str, port: int) -> KritaXMLRPCClient:
 def test_connection(host: str, port: int) -> tuple[bool, str, list]:
     """
     Kritaサーバーへの接続テスト
-    
+
     Returns:
         tuple[bool, str, list]: (成功フラグ, メッセージ, デバッグ情報リスト)
     """
     import time
     start_time = time.time()
     debug_info = []
-    
+
     try:
         debug_info.append(f"[接続テスト開始] {host}:{port}への接続を確認...")
-        
+
         # クライアント作成
         client_start = time.time()
         client = create_client(host=host, port=port)
         client_end = time.time()
         debug_info.append(f"  - クライアント作成: {client_end - client_start:.3f}秒")
-        
+
         # 接続テスト
         connect_start = time.time()
         client_debug = []
@@ -174,10 +172,10 @@ def test_connection(host: str, port: int) -> tuple[bool, str, list]:
             connect_end = time.time()
             debug_info.extend(client_debug)
             debug_info.append(f"  - 接続テスト: {connect_end - connect_start:.3f}秒")
-            
+
             # 接続後すぐに切断
             client.disconnect()
-            
+
             total_time = time.time() - start_time
             debug_info.append(f"[接続テスト完了] 合計時間: {total_time:.3f}秒")
             return True, f"Kritaサーバーに接続できました ({host}:{port})", debug_info
@@ -195,7 +193,6 @@ def test_connection(host: str, port: int) -> tuple[bool, str, list]:
         debug_info.append(f"[予期しないエラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
         return False, f"予期しないエラー: {str(e)}", debug_info
 
-
 def get_debug_mode(context) -> bool:
     """デバッグモードの状態を取得するヘルパー関数"""
     try:
@@ -203,8 +200,6 @@ def get_debug_mode(context) -> bool:
         return preferences.debug_mode if preferences else False
     except:
         return False
-
-
 
 
 class KRITA_OT_import_layers(Operator):
@@ -263,17 +258,17 @@ class KRITA_OT_test_connection(Operator):
     def execute(self, context):
         props = context.scene.krita_transfer_props
         preferences = context.preferences.addons[__name__].preferences
-        
+
         success, message, debug_info = test_connection(props.xmlrpc_host, props.xmlrpc_port)
-        
+
         # デバッグモードが有効な場合のみ詳細情報を表示
         if preferences.debug_mode:
             for info in debug_info:
                 self.report({'INFO'}, info)
-        
+
         if success:
             self.report({'INFO'}, message)
-            
+
             # 利用可能なメソッドを確認（デバッグモード時）
             if preferences.debug_mode:
                 try:
@@ -297,10 +292,8 @@ class KRITA_OT_test_connection(Operator):
                     self.report({'WARNING'}, f"メソッド確認エラー: {str(e)}")
         else:
             self.report({'ERROR'}, message)
-            
+
         return {'FINISHED'}
-
-
 
 
 # 登録用のクラスリスト
@@ -319,6 +312,10 @@ def register():
     """アドオンを登録"""
     for cls in classes:
         bpy.utils.register_class(cls)
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     # プロパティグループをシーンに追加
     bpy.types.Scene.krita_transfer_props = bpy.props.PointerProperty(type=KritaTransferProperties)

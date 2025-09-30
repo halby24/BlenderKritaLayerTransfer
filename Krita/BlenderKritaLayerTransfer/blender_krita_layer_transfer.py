@@ -197,13 +197,17 @@ class KritaXMLRPCServerThread(QThread):
         }
         
     # レイヤー操作メソッド（メインスレッドで実行）
-    def get_layers(self) -> List[Dict[str, Any]]:
-        """全レイヤーのリストを取得"""
+    def get_layers(self) -> Dict[str, Any]:
+        """全レイヤーのリストとドキュメント情報を取得"""
         if self.main_thread_executor:
-            return self.main_thread_executor.invoke_on_main_thread(
+            result = self.main_thread_executor.invoke_on_main_thread(
                 self.layer_manager.get_layers
             )
-        return self.layer_manager.get_layers()
+        else:
+            result = self.layer_manager.get_layers()
+        
+        # 辞書構造をそのまま返す（layers、total_count、document_infoを含む）
+        return result if isinstance(result, dict) else {'layers': result, 'total_count': len(result) if result else 0}
         
     def get_layer_info(self, layer_id: str) -> Dict[str, Any]:
         """特定レイヤーの詳細情報を取得"""

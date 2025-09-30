@@ -16,8 +16,12 @@ from bpy.types import Operator
 from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
 from .external_addon_utils import get_ucupaint_importer, find_active_yp_node, ExternalAddonError
 from .layer_operations import get_client, get_debug_mode
+from .debug_helpers import print_tree_structure
 import os
 import tempfile
+import json
+import time
+import uuid
 
 
 class KRITA_OT_import_group_layers(Operator):
@@ -25,6 +29,10 @@ class KRITA_OT_import_group_layers(Operator):
     bl_idname = "krita.import_group_layers"
     bl_label = "Import Group Layers"
     bl_options = {'REGISTER', 'UNDO'}
+
+    def __init__(self):
+        """初期化時点でucupaint_importerを保持"""
+        self.ucupaint_importer = get_ucupaint_importer()
 
     def execute(self, context):
         props = context.scene.krita_transfer_props
@@ -42,9 +50,8 @@ class KRITA_OT_import_group_layers(Operator):
             return {'CANCELLED'}
 
         # ucupaintの利用可能性チェック
-        ucupaint = get_ucupaint_importer()
-        if not ucupaint.is_available():
-            debug_info = ucupaint.debug_availability()
+        if not self.ucupaint_importer.is_available():
+            debug_info = self.ucupaint_importer.debug_availability()
             self.report({'ERROR'}, "ucupaintアドオンが利用できません")
             self.report({'INFO'}, f"デバッグ情報: 読み込み済みモジュール {len(debug_info['loaded_modules'])} 個")
             return {'CANCELLED'}
@@ -61,12 +68,12 @@ class KRITA_OT_import_group_layers(Operator):
         existing_layer_count = len(yp.layers)
         if existing_layer_count > 0:
             print(f"🧹 既存レイヤーをクリーンアップ: {existing_layer_count}個")
-            cleanup_result = self._auto_cleanup_layers(yp, ucupaint, props)
+            cleanup_result = self._auto_cleanup_layers(yp, props)
             if cleanup_result['cleaned_count'] > 0:
                 self.report({'INFO'}, f"{cleanup_result['cleaned_count']}個のレイヤーをクリーンアップしました")
 
         # グループ以下のレイヤーを収集
-        group_layers = self._collect_group_children(props.krita_layers, selected_layer)
+        group_layers = self._collect_group_children(props.krita_layers, selected_layer, props.selected_layer_index)
 
         if not group_layers:
             self.report({'WARNING'}, "グループ内にペイントレイヤーが見つかりません")
@@ -79,13 +86,7 @@ class KRITA_OT_import_group_layers(Operator):
         yp.halt_update = True
         yp.halt_reconnect = True
 
-        try:
-            # UCUPaint自然仕様に基づく階層構造の直接変換
-            imported_count = self._import_layers_with_natural_hierarchy(context, group_layers, yp_node.node_tree, ucupaint)
-        finally:
-            # 更新フラグを解除してUCUPaintの標準動作に戻す
-            yp.halt_reconnect = False
-            yp.halt_update = False
+        imported_count = self._import_layers(context, group_layers, yp_node.node_tree)
 
         # アクティブグループ情報を保存
         props.active_group_id = selected_layer.layer_id
@@ -97,7 +98,7 @@ class KRITA_OT_import_group_layers(Operator):
         self.report({'INFO'}, f"グループ '{selected_layer.layer_name}' から {imported_count} 個のレイヤーをインポートしました")
         return {'FINISHED'}
 
-    def _auto_cleanup_layers(self, yp, ucupaint_importer, props):
+    def _auto_cleanup_layers(self, yp, props):
         """ucupaintレイヤーの自動クリーンアップ"""
         cleanup_result = {
             'cleaned_count': 0,
@@ -105,60 +106,49 @@ class KRITA_OT_import_group_layers(Operator):
             'errors': []
         }
 
-        try:
-            yp_result = find_active_yp_node(bpy.context)
-            if not yp_result:
-                cleanup_result['errors'].append("Y Paintノードが見つかりません")
-                return cleanup_result
+        yp_result = find_active_yp_node(bpy.context)
+        if not yp_result:
+            cleanup_result['errors'].append("Y Paintノードが見つかりません")
+            return cleanup_result
 
-            yp_node, yp = yp_result
-            layer_count = len(yp.layers)
+        yp_node, yp = yp_result
+        layer_count = len(yp.layers)
 
-            if layer_count == 0:
-                return cleanup_result
+        if layer_count == 0:
+            return cleanup_result
 
-            print(f"🧹 自動クリーンアップ開始: {layer_count}個のレイヤーを削除")
+        layer_module = self.ucupaint_importer._import_layer_module()
+        if not hasattr(layer_module, 'remove_layer'):
+            cleanup_result['errors'].append("ucupaintのremove_layer関数が見つかりません")
+            return cleanup_result
 
-            layer_module = ucupaint_importer._import_layer_module()
-            if not hasattr(layer_module, 'remove_layer'):
-                cleanup_result['errors'].append("ucupaintのremove_layer関数が見つかりません")
-                return cleanup_result
+        removed_images = []
 
-            removed_images = []
-
-            for i in range(layer_count - 1, -1, -1):
-                try:
-                    layer = yp.layers[i]
-                    layer_name = layer.name if hasattr(layer, 'name') else f"Layer {i}"
-
-                    if hasattr(layer, 'image_name') and layer.image_name:
-                        image = bpy.data.images.get(layer.image_name)
-                        if image:
-                            removed_images.append(image.name)
-
-                    remove_layer_func = layer_module.remove_layer
-                    remove_layer_func(yp, i, remove_on_disk=False)
-                    cleanup_result['cleaned_count'] += 1
-
-                except Exception as e:
-                    cleanup_result['errors'].append(f"レイヤー {i}: {str(e)}")
-                    continue
-
-            cleanup_result['cleaned_images'] = self._cleanup_krita_images_silent(removed_images)
-
+        for i in range(layer_count - 1, -1, -1):
             try:
-                ucupaint_importer.reset_ucupaint_to_clean_state(yp_node.node_tree)
-                print("🔄 UCUPaint完全リセット完了（自動クリーンアップ）")
+                layer = yp.layers[i]
+                layer_name = layer.name if hasattr(layer, 'name') else f"Layer {i}"
+
+                if hasattr(layer, 'image_name') and layer.image_name:
+                    image = bpy.data.images.get(layer.image_name)
+                    if image:
+                        removed_images.append(image.name)
+
+                remove_layer_func = layer_module.remove_layer
+                remove_layer_func(yp, i, remove_on_disk=False)
+                cleanup_result['cleaned_count'] += 1
+
             except Exception as e:
-                print(f"⚠️ UCUPaint完全リセットエラー: {str(e)}")
-                print("ℹ️ UCUPaintの状態リセットが失敗しましたが、処理を継続します")
+                cleanup_result['errors'].append(f"レイヤー {i}: {str(e)}")
+                continue
 
-            props.active_group_id = ""
-            props.active_group_name = ""
-            props.active_group_path = ""
+        cleanup_result['cleaned_images'] = self._cleanup_krita_images_silent(removed_images)
 
-        except Exception as e:
-            cleanup_result['errors'].append(f"クリーンアップエラー: {str(e)}")
+        self.ucupaint_importer.reset_ucupaint_to_clean_state()
+
+        props.active_group_id = ""
+        props.active_group_name = ""
+        props.active_group_path = ""
 
         return cleanup_result
 
@@ -167,73 +157,93 @@ class KRITA_OT_import_group_layers(Operator):
         cleaned_count = 0
 
         for image_name in removed_image_names:
-            try:
-                image = bpy.data.images.get(image_name)
-                if image and hasattr(image, 'get'):
-                    if image.get('krita_layer_id') or image.get('krita_layer_path'):
-                        if image.users == 0:
-                            bpy.data.images.remove(image)
-                            cleaned_count += 1
-                        else:
-                            if 'krita_layer_id' in image:
-                                del image['krita_layer_id']
-                            if 'krita_layer_path' in image:
-                                del image['krita_layer_path']
-            except Exception:
-                continue
+            image = bpy.data.images.get(image_name)
+            if image and hasattr(image, 'get'):
+                if image.get('krita_layer_id') or image.get('krita_layer_path'):
+                    if image.users == 0:
+                        bpy.data.images.remove(image)
+                        cleaned_count += 1
+                    else:
+                        if 'krita_layer_id' in image:
+                            del image['krita_layer_id']
+                        if 'krita_layer_path' in image:
+                            del image['krita_layer_path']
 
         return cleaned_count
 
-    def _collect_group_children(self, all_layers, group_layer):
-        """グループ以下の子レイヤーを再帰的に収集"""
-        children = []
-        group_path = group_layer.layer_name
+    def _collect_group_children(self, all_layers, group_layer, group_index):
+        """フラットなリストからdepthを利用してグループの子レイヤーを抽出
 
-        for layer in all_layers:
-            if layer.layer_name.startswith(group_path + '/'):
+        Args:
+            all_layers: すべてのレイヤーのリスト
+            group_layer: グループレイヤー
+            group_index: グループレイヤーのインデックス
+
+        Returns:
+            list: グループの直接の子レイヤーのリスト
+        """
+        children = []
+        group_depth = group_layer.depth
+
+        # グループレイヤーより後のレイヤーを走査
+        for i in range(group_index + 1, len(all_layers)):
+            layer = all_layers[i]
+
+            # 現在のレイヤーの深度がグループより浅い場合、グループの範囲外
+            if layer.depth <= group_depth:
+                break
+
+            # 深度がグループより1つ深い場合のみ直接の子レイヤー
+            if layer.depth == group_depth + 1:
                 children.append(layer)
-        
-        print(f"📁 グループ '{group_path.split('/')[-1]}' 下のレイヤー: {len(children)}個")
+
+        print(f"📁 グループ '{group_layer.layer_name}' (depth: {group_depth}) 下の直接の子レイヤー: {len(children)}個")
         return children
 
-    def _import_layers_with_natural_hierarchy(self, context, group_layers, node_tree, ucupaint_importer):
+    def _import_layers(self, context, group_layers, node_tree):
+        """平坦化されたレイヤー構造から直接ucupaintのレイヤー構造を構築"""
+        for layer in group_layers:
+            if layer.layer_type == 'grouplayer':
+                self._create_group_layer(layer.layer_name, node_tree)
+
+    def _import_layers_with_natural_hierarchy(self, context, group_layers, node_tree):
         """UCUPaint自然仕様に基づく階層構造の直接変換"""
         imported_count = 0
         yp = node_tree.yp
-        
+
         # Kritaの階層パスからツリー構造を構築
         tree = self._build_hierarchy_tree(group_layers)
-        
+
         print(f"🏗️ UCUPaint階層構造変換開始: {len(tree['children'])}個のルートノード")
-        
+
         # 深さ優先探索で階層を再現
         for root_node in tree['children']:
             created_count = self._create_layer_hierarchy_dfs(
-                context, root_node, node_tree, ucupaint_importer, yp, parent_index=-1
+                context, root_node, node_tree, yp, parent_index=-1
             )
             imported_count += created_count
-        
+
         print(f"✅ UCUPaint階層構造変換完了: {imported_count}個のレイヤー")
-        
+
         # ucupaintレイヤー構造をデバッグ出力
         from .utils_debug import debug_ucupaint_structure
         debug_ucupaint_structure(context)
-        
+
         return imported_count
-    
+
     def _build_hierarchy_tree(self, group_layers):
         """Kritaの階層パスからツリー構造を構築"""
         tree = {'name': 'ROOT', 'children': [], 'layer': None, 'is_group': False}
         node_map = {'': tree}  # パス -> ノードのマップ
-        
+
         # Kritaの元の順序を保持
         sorted_layers = group_layers
-        
+
         for layer in sorted_layers:
             path_parts = layer.layer_name.split('/')
             layer_name = path_parts[-1]
             parent_path = '/'.join(path_parts[:-1]) if len(path_parts) > 1 else ''
-            
+
             # 親ノードを取得または作成
             if parent_path not in node_map:
                 # 親グループが明示的に存在しない場合、仮想的に作成
@@ -244,7 +254,7 @@ class KRITA_OT_import_group_layers(Operator):
                         current_path += '/' + part
                     else:
                         current_path = part
-                    
+
                     if current_path not in node_map:
                         parent_node = node_map.get('/'.join(current_path.split('/')[:-1]) if '/' in current_path else '', tree)
                         virtual_node = {
@@ -256,9 +266,9 @@ class KRITA_OT_import_group_layers(Operator):
                         }
                         parent_node['children'].append(virtual_node)
                         node_map[current_path] = virtual_node
-            
+
             parent_node = node_map.get(parent_path, tree)
-            
+
             # 現在のノードを作成
             node = {
                 'name': layer_name,
@@ -267,21 +277,28 @@ class KRITA_OT_import_group_layers(Operator):
                 'is_group': layer.layer_type == 'grouplayer',
                 'path': layer.layer_name
             }
-            
+
             parent_node['children'].append(node)
             node_map[layer.layer_name] = node
-        
+
         return tree
-    
-    def _create_layer_hierarchy_dfs(self, context, node, node_tree, ucupaint_importer, yp, parent_index):
-        """深さ優先探索でUCUPaint階層を構築
-        
+
+    def _count_tree_nodes(self, tree):
+        """ツリー内のノード数をカウント"""
+        count = 1 if tree['name'] != 'ROOT' else 0
+        for child in tree['children']:
+            count += self._count_tree_nodes(child)
+        return count
+
+    def _create_layer_hierarchy_dfs(self, context, node, node_tree, yp, parent_index):
+        """深さ優先探索でUCUPaint階層を構築（直接参照方式）
+
         UCUPaintの仕様:
         - アクティブレイヤーが通常レイヤー→その直上に作成
         - アクティブレイヤーがグループ→グループ内最上部に作成
         """
         created_count = 0
-        
+
         # 親をアクティブに設定
         if parent_index >= 0:
             yp.active_layer_index = parent_index
@@ -291,189 +308,235 @@ class KRITA_OT_import_group_layers(Operator):
                 yp.active_layer_index = len(yp.layers) - 1
             else:
                 yp.active_layer_index = -1
-        
+
+        # レイヤー作成前の状態を記録
+        pre_creation_layer_count = len(yp.layers)
+        pre_creation_active_index = yp.active_layer_index
+
+        print(f"\n🎯 レイヤー作成: '{node['name']}' (type: {'GROUP' if node['is_group'] else 'IMAGE'})")
+        print(f"   作成前: {pre_creation_layer_count}個のレイヤー, アクティブ={pre_creation_active_index}")
+
         # 現在のレイヤーを作成
         layer_obj = None
-        created_layer_name = None
-        
+        created_layer_index = -1
+
         if node['layer']:
             # 実際のレイヤーがある場合
             if node['is_group']:
-                layer_obj = self._create_group_layer_simple(node['name'], node_tree, ucupaint_importer)
+                layer_obj = self._create_group_layer(node['name'], node_tree)
             else:
-                layer_obj = self._create_paint_layer_simple(
-                    context, node['layer'], node['name'], node_tree, ucupaint_importer
+                layer_obj = self._create_paint_layer(
+                    context, node['layer'], node['name'], node_tree
                 )
-            
+
             if layer_obj:
                 created_count += 1
-                created_layer_name = node['name']
+                print(f"   ✅ 作成成功: '{node['name']}'")
+                # 作成直後にメタデータを直接埋め込み（インデックス0のレイヤーに）
+                reference_id = self._embed_layer_metadata(yp.layers[0], node)
+                # 参照IDをノードに保存（子処理で使用）
+                node['actual_reference_id'] = reference_id
+                # 参照IDでレイヤーのインデックスを検索
+                created_layer_index = self._get_newly_created_layer_index(yp, pre_creation_layer_count, pre_creation_active_index, reference_id)
+                print(f"   作成されたレイヤーのインデックス: {created_layer_index}")
         elif node['is_group']:
             # 仮想グループノード（Kritaに存在しないが階層のために必要）
-            layer_obj = self._create_group_layer_simple(node['name'], node_tree, ucupaint_importer)
+            layer_obj = self._create_group_layer(node['name'], node_tree)
             if layer_obj:
                 created_count += 1
-                created_layer_name = node['name']
-        
-        # 子ノードを処理（グループの場合のみ）
-        if node['children'] and node['is_group'] and created_layer_name:
-            # 作成されたグループのインデックスを取得
-            group_index = self._find_layer_index_by_name(yp, created_layer_name)
-            
-            if group_index >= 0:
-                # 子ノードを逆順で処理
-                # グループをアクティブにした状態で子を作成すると、グループ内の最上部に追加される
-                # 逆順で処理することで、最終的に元の順序を再現
-                for child in reversed(node['children']):
-                    yp.active_layer_index = group_index
-                    child_count = self._create_layer_hierarchy_dfs(
-                        context, child, node_tree, ucupaint_importer, yp, group_index
-                    )
-                    created_count += child_count
-                    # 子が追加されるたびに親グループのインデックスが変わる可能性がある
-                    group_index = self._find_layer_index_by_name(yp, created_layer_name)
-        
-        return created_count
-    
-    def _get_layer_display_name(self, layer):
-        """レイヤーの表示名を取得（画像名優先・統一インターフェイス使用）"""
-        # グループレイヤーの場合はlayer.nameを使用
-        if hasattr(layer, 'type') and layer.type == 'GROUP':
-            return layer.name
-        
-        # 画像レイヤーの場合は統一インターフェイスで画像名を取得
-        try:
-            ucupaint = get_ucupaint_importer()
-            if ucupaint.is_available():
-                image = ucupaint.get_layer_image(layer)
-                if image:
-                    return image.name
-        except Exception as e:
-            print(f"⚠️ 統一インターフェイス画像名取得エラー: {str(e)}")
-        
-        # フォールバック: layer.name
-        return layer.name if hasattr(layer, 'name') else "不明"
+                print(f"   ✅ 仮想グループ作成成功: '{node['name']}'")
+                # 仮想グループにもメタデータを埋め込み（インデックス0のレイヤーに）
+                reference_id = self._embed_layer_metadata(yp.layers[0], node)
+                # 参照IDをノードに保存（子処理で使用）
+                node['actual_reference_id'] = reference_id
+                # 参照IDでレイヤーのインデックスを検索
+                created_layer_index = self._get_newly_created_layer_index(yp, pre_creation_layer_count, pre_creation_active_index, reference_id)
+                print(f"   作成されたレイヤーのインデックス: {created_layer_index}")
 
-    def _find_layer_index_by_name(self, yp, layer_name):
-        """レイヤー名でインデックスを検索（画像名も考慮）"""
+        # 子ノードを処理（グループの場合のみ）
+        if node['children'] and node['is_group'] and created_layer_index >= 0:
+            print(f"\n📂 グループ '{node['name']}' の子要素処理開始 ({len(node['children'])}個)")
+
+            # ノードに保存された参照IDを使用
+            group_reference_id = node.get('actual_reference_id', '')
+            if not group_reference_id:
+                print(f"   ❌ エラー: グループ '{node['name']}' の参照IDが保存されていません")
+                raise RuntimeError(f"グループレイヤー '{node['name']}' の参照ID取得に失敗しました")
+
+            print(f"   グループ参照ID: {group_reference_id[:8]}...")
+
+            # 子ノードを逆順で処理
+            # グループをアクティブにした状態で子を作成すると、グループ内の最上部に追加される
+            # 逆順で処理することで、最終的に元の順序を再現
+            for i, child in enumerate(reversed(node['children'])):
+                # グループインデックスを動的に再検索（子が追加されるたびにインデックスが変わるため）
+                current_group_index = self._find_layer_by_reference_id(yp, group_reference_id)
+
+                print(f"\n   🔍 参照ID検索結果: {group_reference_id[:8]}... → インデックス {current_group_index}")
+
+                if current_group_index < 0:
+                    print(f"   ❌ 致命的エラー: グループ '{node['name']}' の参照ID {group_reference_id[:8]}...が見つかりません")
+                    print(f"   💡 メタデータ埋め込みが失敗している可能性があります")
+                    raise RuntimeError(f"グループレイヤー '{node['name']}' の参照ID検索に失敗しました")
+
+                print(f"\n   👶 子[{i+1}/{len(node['children'])}]: '{child['name']}'を処理")
+                print(f"      親グループ '{node['name']}' の現在のインデックス: {current_group_index}")
+
+                # 確認のため、指定されたインデックスのレイヤー情報を出力
+                if 0 <= current_group_index < len(yp.layers):
+                    target_layer = yp.layers[current_group_index]
+                    target_name = getattr(target_layer, 'name', 'unknown')
+                    target_type = getattr(target_layer, 'type', 'unknown')
+                    print(f"      アクティブに設定するレイヤー: [{current_group_index}] '{target_name}' ({target_type})")
+
+                yp.active_layer_index = current_group_index
+
+                child_count = self._create_layer_hierarchy_dfs(
+                    context, child, node_tree, yp, current_group_index
+                )
+                created_count += child_count
+
+        return created_count
+
+    def _get_newly_created_layer_index(self, yp, pre_creation_layer_count, pre_creation_active_index, reference_id):
+        """作成されたレイヤーのインデックスを参照IDで検索
+
+        Args:
+            yp: UCUPaintのYPaintプロパティ
+            pre_creation_layer_count: 作成前のレイヤー数
+            pre_creation_active_index: 作成前のアクティブインデックス
+            reference_id: 作成されたレイヤーの参照ID
+
+        Returns:
+            int: 作成されたレイヤーのインデックス
+        """
+        current_layer_count = len(yp.layers)
+
+        if current_layer_count <= pre_creation_layer_count:
+            # レイヤーが作成されていない場合
+            print(f"      ❌ レイヤー作成失敗: 作成前={pre_creation_layer_count}, 作成後={current_layer_count}")
+            return -1
+
+        # 参照IDで新規作成されたレイヤーを検索
+        created_layer_index = self._find_layer_by_reference_id(yp, reference_id)
+
+        if created_layer_index >= 0:
+            print(f"      ✅ 参照ID検索成功: インデックス {created_layer_index}")
+            return created_layer_index
+        else:
+            raise RuntimeError(f"新規作成されたレイヤーの参照ID {reference_id[:8]}... が見つかりません")
+
+    def _embed_layer_metadata(self, ucupaint_layer, node):
+        """UCUPaintレイヤーに直接メタデータを埋め込み
+
+        Returns:
+            str: 生成された参照ID
+        """
+        layer_name = getattr(ucupaint_layer, 'name', 'unknown')
+        layer_type = getattr(ucupaint_layer, 'type', 'unknown')
+
+        print(f"      💾 メタデータ埋め込み: '{layer_name}' ({layer_type})")
+
+        # Kritaレイヤー情報を収集
+        krita_layer = node.get('layer')
+        reference_id = str(uuid.uuid4())
+
+        metadata = {
+            'krita_layer_id': krita_layer.layer_id if krita_layer else '',
+            'krita_layer_path': node.get('path', ''),
+            'krita_layer_type': krita_layer.layer_type if krita_layer else 'virtual_group',
+            'creation_timestamp': time.time(),
+            'is_virtual_group': krita_layer is None,
+            'direct_reference_id': reference_id
+        }
+
+        print(f"         参照ID: {reference_id[:8]}...")
+        print(f"         KritaID: {metadata['krita_layer_id'][:8] if metadata['krita_layer_id'] else 'なし'}...")
+
+        # 参照IDを返す
+        return reference_id
+
+    def get_layer_krita_metadata(self, ucupaint_layer):
+        """UCUPaintレイヤーからKritaメタデータを取得"""
+        metadata_json = ucupaint_layer.get('krita_sync_data', '{}')
+        return json.loads(metadata_json)
+
+    def find_layer_by_krita_id(self, yp, krita_layer_id):
+        """KritaレイヤーIDでUCUPaintレイヤーを検索（高速）"""
         for i, layer in enumerate(yp.layers):
-            display_name = self._get_layer_display_name(layer)
-            if display_name == layer_name:
+            metadata = self.get_layer_krita_metadata(layer)
+            if metadata.get('krita_layer_id') == krita_layer_id:
+                return i, layer
+        return -1, None
+
+    def _find_layer_by_reference_id(self, yp, reference_id):
+        """参照IDでUCUPaintレイヤーのインデックスを検索"""
+        print(f"      🔍 参照ID検索: {reference_id[:8]}...")
+        for i, layer in enumerate(yp.layers):
+            layer_name = getattr(layer, 'name', 'unknown')
+            layer_type = getattr(layer, 'type', 'unknown')
+            metadata = self.get_layer_krita_metadata(layer)
+            stored_ref_id = metadata.get('direct_reference_id', '')
+
+            print(f"         [{i}] '{layer_name}' ({layer_type}) ref_id: {stored_ref_id[:8] if stored_ref_id else 'なし'}...")
+
+            if stored_ref_id == reference_id:
+                print(f"         ✅ マッチ: インデックス {i}")
                 return i
+        print(f"         ❌ 参照ID {reference_id[:8]}...が見つかりません")
         return -1
 
-    def _create_group_layer_simple(self, layer_name, node_tree, ucupaint_importer):
+    def _create_group_layer(self, layer_name, node_tree):
         """Group Layerを作成（UCUPaint自然仕様使用）"""
-        try:
-            layer = ucupaint_importer.add_new_layer(
-                group_tree=node_tree,
+        return self.ucupaint_importer.add_new_layer(
+            layer_name=layer_name,
+            layer_type='GROUP',
+        )
+
+    def _create_paint_layer(self, context, layer_item, layer_name, node_tree):
+        """Paint Layerを作成（UCUPaint自然仕様使用）"""
+        # 画像ファイルから直接レイヤー作成
+        image_path = self._get_layer_image_path(context, layer_item)
+        if not image_path:
+            print(f"⚠️ 画像パス取得失敗: '{layer_name}' - 空のレイヤーを作成します")
+            # 画像なしでレイヤーを作成（UCUPaintがアクティブレイヤーに基づいて自動配置）
+            layer = self.ucupaint_importer.add_new_layer(
                 layer_name=layer_name,
-                layer_type='GROUP',
-                use_operator=True  # UCUPaintがアクティブレイヤーに基づいて自動配置
+                layer_type='IMAGE',
+                blend_type='MIX'
+            )
+        else:
+            # y_open_image_to_layerを使用して画像ファイルから直接作成
+            layer = self.ucupaint_importer.add_new_layer_from_image_file(
+                image_path=image_path,
+                layer_name=layer_name,
+                blend_type='MIX'
             )
 
-            if layer:
-                print(f"✅ Group Layer作成: '{layer_name}'")
+            if not layer:
+                raise RuntimeError(f"レイヤー '{layer_name}' の作成に失敗しました")
 
-            return layer
-        except Exception as e:
-            print(f"❌ Group Layer作成エラー: '{layer_name}' - {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return None
-
-    def _create_paint_layer_simple(self, context, layer_item, layer_name, node_tree, ucupaint_importer):
-        """Paint Layerを作成（UCUPaint自然仕様使用）"""
-        try:
-            # 画像ファイルから直接レイヤー作成
-            image_path = self._get_layer_image_path(context, layer_item)
-            if not image_path:
-                print(f"⚠️ 画像パス取得失敗: '{layer_name}' - 空のレイヤーを作成します")
-                # 画像なしでレイヤーを作成（UCUPaintがアクティブレイヤーに基づいて自動配置）
-                layer = ucupaint_importer.add_new_layer(
-                    group_tree=node_tree,
-                    layer_name=layer_name,
-                    layer_type='IMAGE',
-                    blend_type='MIX',
-                    use_operator=True
-                )
+            # 作成されたレイヤーの画像にKritaレイヤーIDを設定（統一インターフェイス使用）
+            image = self.ucupaint_importer.get_layer_image(layer)
+            if image:
+                image['krita_layer_id'] = layer_item.layer_id
+                image['krita_layer_path'] = layer_item.layer_name
             else:
-                # y_open_image_to_layerを使用して画像ファイルから直接作成
-                print(f"🖼️ 画像ファイルからレイヤー作成試行: '{layer_name}' <- '{image_path}'")
-                layer = ucupaint_importer.add_new_layer_from_image_file(
-                    image_path=image_path,
-                    layer_name=layer_name,
-                    blend_type='MIX'
-                )
+                raise RuntimeError(f"レイヤー '{layer_name}' の画像が見つかりません")
 
-                if not layer:
-                    print(f"❌ 画像レイヤー作成失敗: '{layer_name}'")
-                    return None
-
-                # 作成されたレイヤーの画像にKritaレイヤーIDを設定（統一インターフェイス使用）
-                if layer:
-                    ucupaint = get_ucupaint_importer()
-                    if ucupaint.is_available():
-                        image = ucupaint.get_layer_image(layer)
-                        if image:
-                            image['krita_layer_id'] = layer_item.layer_id
-                            image['krita_layer_path'] = layer_item.layer_name
-                            print(f"📋 Kritaメタデータ設定: '{image.name}'")
-                        else:
-                            print(f"⚠️ レイヤー '{layer_name}' の画像が見つかりません")
-
-            if layer:
-                print(f"✅ Paint Layer作成: '{layer_name}'")
-
-            return layer
-
-        except Exception as e:
-            print(f"❌ Paint Layer作成エラー: '{layer_name}' - {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return None
-
-    def _build_hierarchy_structure(self, group_layers):
-        """Kritaの階層構造を解析してインポート順序を決定（Kritaの元の順序を保持）"""
-        hierarchy = []
-
-        # Kritaの元の順序を保持してフラット化
-        for layer in group_layers:
-            # 親パスを計算（選択したグループより上の階層のみを親とする）
-            path_parts = layer.layer_name.split('/')
-            if len(path_parts) > 2:  # body/body_shading/center_line の場合
-                parent_path = '/'.join(path_parts[:-1])
-            else:
-                parent_path = None  # 選択グループの直下の場合は親なし
-
-            depth = layer.layer_name.count('/')
-            is_group = (layer.layer_type == 'grouplayer')
-
-            layer_info = {
-                'layer': layer,
-                'depth': depth,
-                'parent_path': parent_path,
-                'is_group': is_group
-            }
-            hierarchy.append(layer_info)
-
-        return hierarchy
+        return layer
 
     def _get_layer_image_path(self, context, layer_item):
         """Kritaからレイヤー画像のファイルパスを取得"""
         try:
-            print(f"🔗 Kritaサーバーに接続中: レイヤー '{layer_item.layer_name}' (ID: {layer_item.layer_id})")
-
             client = get_client(context)
             if not client.connect():
                 print(f"❌ Kritaサーバー接続失敗")
-                return None
+                raise RuntimeError("Kritaサーバーに接続できません")
 
             try:
                 # Kritaにレイヤー画像をエクスポートしてもらい、ファイルパスを取得
-                print(f"📸 レイヤー画像取得中: {layer_item.layer_id}")
                 image_path = client.get_layer_image(layer_item.layer_id)
-                print(f"✅ 画像パス取得成功: {image_path}")
                 return image_path
             finally:
                 client.disconnect()

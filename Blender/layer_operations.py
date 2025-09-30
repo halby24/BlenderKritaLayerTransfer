@@ -15,6 +15,7 @@ import bpy
 from bpy.props import IntProperty
 from bpy.types import Operator
 from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
+from .debug_helpers import writeln
 import os
 
 
@@ -32,15 +33,13 @@ def get_debug_mode(context) -> bool:
     return _get_debug_mode(context)
 
 
-def _flatten_layer_structure(layers_list, krita_layers_collection, depth=0, parent_path=""):
+def _convert_layer_data(layers_list, krita_layers_collection):
     """
-    階層構造のレイヤーデータをフラットなリストに変換
+    フラットなレイヤーデータをBlenderコレクションに変換
 
     Args:
-        layers_list: Kritaからの階層レイヤーデータ
+        layers_list: Kritaからのフラットレイヤーデータ
         krita_layers_collection: Blenderのレイヤーコレクション
-        depth: 現在の階層の深さ
-        parent_path: 親の階層パス
 
     Returns:
         int: 追加されたレイヤー数
@@ -50,23 +49,7 @@ def _flatten_layer_structure(layers_list, krita_layers_collection, depth=0, pare
     for layer_data in layers_list:
         # データが辞書でない場合はスキップ
         if not isinstance(layer_data, dict):
-            print(f"Skipping non-dict layer data: {layer_data}")
             continue
-        
-        # 階層構造をデバッグ出力
-        layer_name = layer_data.get('name', 'Unknown')
-        layer_type = layer_data.get('type', 'unknown')
-        indent = "  " * depth
-        print(f"{indent}├─ [{layer_type}] {layer_name}")
-        
-        if layer_type == 'grouplayer' and 'children' in layer_data:
-            children = layer_data.get('children', [])
-            if children:
-                print(f"{indent}│  └─ 子レイヤー数: {len(children)}")
-        
-        # デバッグ用詳細ログ
-        if depth == 0:  # ルートレベルのみ詳細表示
-            print(f"Layer data keys: {list(layer_data.keys())}")
 
         layer_item = krita_layers_collection.add()
 
@@ -76,16 +59,11 @@ def _flatten_layer_structure(layers_list, krita_layers_collection, depth=0, pare
             layer_id = str(layer_id) if layer_id is not None else ''
         layer_item.layer_id = layer_id
 
-        # 階層パスを含むレイヤー名を構築
+        # レイヤー名の設定
         layer_name = layer_data.get('name', '')
         if not isinstance(layer_name, str):
             layer_name = str(layer_name) if layer_name is not None else ''
-
-        if parent_path:
-            full_path = f"{parent_path}/{layer_name}"
-        else:
-            full_path = layer_name
-        layer_item.layer_name = full_path
+        layer_item.layer_name = layer_name
 
         # その他のプロパティ設定
         visible = layer_data.get('visible', True)
@@ -124,8 +102,11 @@ def _flatten_layer_structure(layers_list, krita_layers_collection, depth=0, pare
             layer_type = str(layer_type) if layer_type is not None else 'paintlayer'
         layer_item.layer_type = layer_type
 
-        # 深度
-        layer_item.depth = depth
+        # 深度（フラットデータなのでKrita側で設定される値をそのまま使用）
+        depth = layer_data.get('depth', 0)
+        if not isinstance(depth, (int, float)):
+            depth = 0
+        layer_item.depth = int(depth)
 
         # その他のプロパティ
         locked = layer_data.get('locked', False)
@@ -148,28 +129,12 @@ def _flatten_layer_structure(layers_list, krita_layers_collection, depth=0, pare
             y = 0
         layer_item.y = int(y)
 
-        # 色ラベルとマスク情報（新しいデータ構造では未定義の場合はデフォルト値）
-        layer_item.color_label = 0
-        layer_item.has_mask = False
-        layer_item.position_in_parent = 0
+        # 色ラベルとマスク情報
+        layer_item.color_label = layer_data.get('color_label', 0)
+        layer_item.has_mask = layer_data.get('has_mask', False)
+        layer_item.position_in_parent = layer_data.get('position_in_parent', 0)
 
         total_count += 1
-
-        # グループレイヤーの場合、子レイヤーを再帰的に処理
-        if layer_type == 'grouplayer' and 'children' in layer_data:
-            children = layer_data['children']
-            if isinstance(children, list):
-                print(f"{indent}│  ↓ 子レイヤーを再帰処理中...")
-                # 子レイヤーも逆順に処理
-                reversed_children = list(reversed(children))
-                child_count = _flatten_layer_structure(
-                    reversed_children,
-                    krita_layers_collection,
-                    depth + 1,
-                    full_path
-                )
-                total_count += child_count
-                print(f"{indent}│  ✓ グループ '{full_path}' に {child_count} 個の子レイヤーを追加")
 
     return total_count
 
@@ -196,10 +161,6 @@ def update_layer_data(context):
         finally:
             client.disconnect()
 
-        # 新しいデータ構造の妥当性チェック
-        if not isinstance(layer_data, dict):
-            return False, f"サーバーから無効なデータ形式を受信: {type(layer_data)}", 0
-
         if 'layers' not in layer_data:
             return False, "レイヤーデータに'layers'フィールドがありません", 0
 
@@ -207,24 +168,15 @@ def update_layer_data(context):
         if not isinstance(layers_list, list):
             return False, f"'layers'フィールドがリストではありません: {type(layers_list)}", 0
 
+        # layer_dataをそのままraw_layer_dataに保存
+        import json
+        props.raw_layer_data = json.dumps(layer_data, ensure_ascii=False, indent=2)
+
         # 既存のレイヤー情報をクリア
         props.krita_layers.clear()
 
-        # 階層構造デバッグ出力開始
-        print("=" * 50)
-        print("Krita階層構造デバッグ:")
-        print(f"受信したレイヤー数: {len(layers_list)}")
-        print("-" * 30)
-
-        # Kritaのレイヤー順序をBlender表示順序に合わせるため逆順に処理
-        reversed_layers_list = list(reversed(layers_list))
-        
-        # 階層構造をフラットに変換してレイヤー情報を追加
-        total_layers = _flatten_layer_structure(reversed_layers_list, props.krita_layers)
-        
-        print("-" * 30)
-        print(f"フラット化後のレイヤー総数: {total_layers}")
-        print("=" * 50)
+        # フラットなレイヤーデータをBlenderコレクションに変換
+        total_layers = _convert_layer_data(layers_list, props.krita_layers)
 
         return True, f"{total_layers}個のレイヤーを取得しました", total_layers
 
@@ -238,10 +190,10 @@ def update_layer_data(context):
     except Exception as e:
         # デバッグ情報も出力
         import traceback
-        print(f"レイヤー取得エラーの詳細:")
-        print(f"エラータイプ: {type(e)}")
-        print(f"エラーメッセージ: {str(e)}")
-        print(f"トレースバック:")
+        writeln(f"レイヤー取得エラーの詳細:")
+        writeln(f"エラータイプ: {type(e)}")
+        writeln(f"エラーメッセージ: {str(e)}")
+        writeln(f"トレースバック:")
         traceback.print_exc()
         return False, f"レイヤー取得エラー: {str(e)}", 0
 
@@ -268,21 +220,28 @@ class KRITA_OT_refresh_layers(Operator):
             debug_mode = get_debug_mode(context)
 
             if debug_mode:
-                # レイヤータイプの統計を出力
+                # 階層構造とレイヤー統計を出力
                 layer_types = {}
                 group_count = 0
+
+                # 階層構造を表示
+                writeln("=== レイヤー階層構造 ===")
                 for layer in props.krita_layers:
                     layer_type = layer.layer_type
                     layer_types[layer_type] = layer_types.get(layer_type, 0) + 1
+
+                    # 深度に応じたインデント
+                    indent = "  " * layer.depth
+                    layer_name = layer.layer_name if hasattr(layer, 'layer_name') else f"ID:{layer.layer_id[:8]}"
+
                     if layer_type == 'grouplayer':
                         group_count += 1
-                        self.report({'INFO'}, f"グループレイヤー: {layer.layer_name} (depth: {layer.depth})")
+                    writeln(f"{indent}├─ [{layer_type}] {layer_name} (depth: {layer.depth})")
 
-                self.report({'INFO'}, f"レイヤータイプ統計: {layer_types}")
-                self.report({'INFO'}, f"グループレイヤー数: {group_count}")
+                writeln(f"レイヤータイプ統計: {layer_types}")
+                writeln(f"グループレイヤー数: {group_count}")
             else:
                 # デバッグモードでなくても基本情報は表示
-                props = context.scene.krita_transfer_props
                 group_count = sum(1 for layer in props.krita_layers if layer.layer_type == 'grouplayer')
                 if group_count > 0:
                     self.report({'INFO'}, f"グループレイヤー {group_count} 個を検出")
