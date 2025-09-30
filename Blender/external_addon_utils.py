@@ -20,7 +20,17 @@ import bpy
 import sys
 import os
 import glob
-from typing import Optional, Tuple, Dict, Any
+from typing import TYPE_CHECKING, Optional, Tuple, Dict, Any
+import importlib.util
+
+if TYPE_CHECKING:
+    from ucupaint import common, Layer
+else:
+    try:
+        from bl_ext.blender_org.ucupaint import common, Layer
+    except ImportError:
+        common = None
+        Layer = None
 
 class ExternalAddonError(Exception):
     """外部アドオン関連のエラー"""
@@ -31,8 +41,6 @@ class UcupaintImporter:
 
     def __init__(self):
         self._cached_modules = {}
-        self._yp_node = None
-        self._yp = None
         try:
             self._init_modules()
             self._get_yp()
@@ -42,67 +50,13 @@ class UcupaintImporter:
     def _init_modules(self):
         """初期化時に必要なモジュールをまとめて取得"""
         # 必要なモジュールを事前に取得してチェック
-        self._import_layer_module()
-        self._import_common_module()
+        exist_common = importlib.util.find_spec("bl_ext.blender_org.ucupaint.common")
+        exist_layer = importlib.util.find_spec("bl_ext.blender_org.ucupaint.Layer")
+
+        if exist_common is None or exist_layer is None:
+            raise ImportError
+
         print("✅ UCUPaintモジュールの初期化完了")
-
-
-    def _get_module_function(self, module_name: str, function_name: str):
-        """モジュールから関数を安全に取得"""
-        if module_name not in self._cached_modules:
-            raise ExternalAddonError(f"モジュール '{module_name}' が初期化されていません")
-
-        module = self._cached_modules[module_name]
-        if not hasattr(module, function_name):
-            raise ExternalAddonError(f"モジュール '{module_name}' に関数 '{function_name}' が見つかりません")
-
-        return getattr(module, function_name)
-
-    def _import_layer_module(self):
-        """Layerモジュールをインポート（優先順位付き）"""
-        if 'Layer' in self._cached_modules:
-            return self._cached_modules['Layer']
-
-        import_attempts = [
-            'bl_ext.blender_org.ucupaint.Layer',  # Blender 4.2+ Extensions
-            'blender_org.ucupaint.Layer',         # 旧Extensions形式
-            'ucupaint.Layer'                      # 従来形式
-        ]
-
-        last_error = None
-        for import_path in import_attempts:
-            try:
-                module = __import__(import_path, fromlist=[''])
-                self._cached_modules['Layer'] = module
-                return module
-            except ImportError as e:
-                last_error = e
-                continue
-
-        raise ImportError(f"ucupaintのLayerモジュールが見つかりません: {last_error}")
-
-    def _import_common_module(self):
-        """commonモジュールをインポート（優先順位付き）"""
-        if 'common' in self._cached_modules:
-            return self._cached_modules['common']
-
-        import_attempts = [
-            'bl_ext.blender_org.ucupaint.common',  # Blender 4.2+ Extensions
-            'blender_org.ucupaint.common',         # 旧Extensions形式
-            'ucupaint.common'                      # 従来形式
-        ]
-
-        last_error = None
-        for import_path in import_attempts:
-            try:
-                module = __import__(import_path, fromlist=[''])
-                self._cached_modules['common'] = module
-                return module
-            except ImportError as e:
-                last_error = e
-                continue
-
-        raise ImportError(f"ucupaintのcommonモジュールが見つかりません: {last_error}")
 
     def _get_yp(self):
         """現在のコンテキストからY Paintノードを取得"""
@@ -117,6 +71,16 @@ class UcupaintImporter:
             raise ExternalAddonError("ucupaintノードにypプロパティがありません")
 
         self._yp = self._yp_node.node_tree.yp
+
+    def find_yp_node(self, material: bpy.types.Material) -> Optional[bpy.types.Node]:
+        """マテリアル内でY Paintノードを検索"""
+        if not material or not material.node_tree:
+            return None
+
+        for node in material.node_tree.nodes:
+            if node.type == 'GROUP' and hasattr(node.node_tree, 'yp'):
+                return node
+        return None
 
     def add_new_layer_from_image_file(self, image_path: str, layer_name: str | None = None,
                                       blend_type: str = 'MIX', **kwargs):
@@ -204,22 +168,19 @@ class UcupaintImporter:
                 print(f"✅ Operator実行成功: '{layer_name}'")
 
                 # 作成されたレイヤーを取得
-                if self._yp and self._yp.layers:
-                    created_layer = self._yp.layers[0]  # 最新レイヤーは先頭に追加される
+                created_layer = self._yp.layers[0]  # 最新レイヤーは先頭に追加される
 
-                    # 画像レイヤーで画像が指定されている場合は画像を設定
-                    if layer_type == 'IMAGE' and image:
-                        # 統一インターフェイスで既存画像を確認
-                        current_image = self.get_layer_image(created_layer)
-                        if current_image != image:
-                            # 直接設定は推奨されないため、ログのみ
-                            print(f"📷 画像設定要求: '{image.name}' (現在: '{current_image.name if current_image else 'なし'}')")
-                        else:
-                            print(f"📷 画像設定済み: '{image.name}'")
+                # 画像レイヤーで画像が指定されている場合は画像を設定
+                if layer_type == 'IMAGE' and image:
+                    # 統一インターフェイスで既存画像を確認
+                    current_image = self.get_layer_image(created_layer)
+                    if current_image != image:
+                        # 直接設定は推奨されないため、ログのみ
+                        print(f"📷 画像設定要求: '{image.name}' (現在: '{current_image.name if current_image else 'なし'}')")
+                    else:
+                        print(f"📷 画像設定済み: '{image.name}'")
 
-                    return created_layer
-
-                return True
+                return created_layer
             else:
                 print(f"❌ Operator実行失敗: {result}")
                 raise ExternalAddonError(f"ucupaint Operator実行失敗: {result}")
@@ -407,17 +368,6 @@ class UcupaintImporter:
 
         except Exception as e:
             print(f"⚠️ Krita画像クリーンアップエラー: {str(e)}")
-
-
-    def find_yp_node(self, material) -> Optional[Any]:
-        """マテリアル内でY Paintノードを検索"""
-        if not material or not material.node_tree:
-            return None
-
-        for node in material.node_tree.nodes:
-            if node.type == 'GROUP' and hasattr(node.node_tree, 'yp'):
-                return node
-        return None
 
     def debug_availability(self) -> Dict[str, Any]:
         """ucupaintの可用性について詳細な情報を取得"""
