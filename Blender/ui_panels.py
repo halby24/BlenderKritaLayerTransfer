@@ -78,14 +78,14 @@ class VIEW3D_PT_krita_transfer(Panel):
                 group_row.label(text=f"Name: {props.active_group_name}")
 
                 # アクティブグループの画像数表示
-                active_images_count = self._count_active_group_images(props.active_group_id, props.active_group_path)
-                count_row = active_box.row()
-                count_row.label(text=f"Images: {active_images_count}")
+                # active_images_count = self._count_active_group_images(props.active_group_id, props.active_group_path)
+                # count_row = active_box.row()
+                # count_row.label(text=f"Images: {active_images_count}")
 
                 # エクスポートボタン
-                if active_images_count > 0:
-                    export_row = active_box.row(align=True)
-                    export_row.operator("krita.export_active_group", text="Export to Krita", icon='EXPORT')
+                # if active_images_count > 0:
+                export_row = active_box.row(align=True)
+                export_row.operator("krita.export_active_group", text="Export to Krita", icon='EXPORT')
 
             # Ucupaintモードの機能をここに追加
             ucupaint_box = col.box()
@@ -115,15 +115,15 @@ class VIEW3D_PT_krita_transfer(Panel):
             auto_cleanup_row = utility_box.row()
             auto_cleanup_row.prop(props, "auto_cleanup_on_group_change", text="Auto Cleanup on Group Change")
 
-    def _count_active_group_images(self, active_group_id, active_group_path):
-        """アクティブグループに属する画像数をカウント"""
-        count = 0
-        for image in bpy.data.images:
-            if hasattr(image, 'get') and image.get('krita_layer_id'):
-                krita_layer_path = image.get('krita_layer_path', '')
-                if active_group_path and krita_layer_path.startswith(active_group_path + '/'):
-                    count += 1
-        return count
+    # def _count_active_group_images(self, active_group_id, active_group_path):
+    #     """アクティブグループに属する画像数をカウント"""
+    #     count = 0
+    #     for image in bpy.data.images:
+    #         if hasattr(image, 'get') and image.get('krita_layer_id'):
+    #             krita_layer_path = image.get('krita_layer_path', '')
+    #             if active_group_path and krita_layer_path.startswith(active_group_path + '/'):
+    #           d      count += 1
+    #     return count
 
 
 class VIEW3D_PT_krita_group_layers(Panel):

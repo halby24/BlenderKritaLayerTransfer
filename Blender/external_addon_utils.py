@@ -401,8 +401,6 @@ class UcupaintImporter:
         """
         self._ensure_yp()
 
-        import bpy
-
         # レイヤーインデックスの設定
         if layer_index is not None:
             if not (0 <= layer_index < len(self._yp.layers)):
@@ -417,8 +415,8 @@ class UcupaintImporter:
             return False
 
         try:
-            # UCUPaintのmove upオペレーターを実行
-            result = bpy.ops.wm.y_move_layer_up()
+            # UCUPaintのmoveオペレーターを実行（direction='UP'）
+            result = bpy.ops.wm.y_move_layer(direction='UP')
 
             if result == {'FINISHED'}:
                 print(f"✅ レイヤーを上に移動: index {current_index} → {current_index - 1}")
@@ -442,8 +440,6 @@ class UcupaintImporter:
         """
         self._ensure_yp()
 
-        import bpy
-
         # レイヤーインデックスの設定
         if layer_index is not None:
             if not (0 <= layer_index < len(self._yp.layers)):
@@ -458,8 +454,8 @@ class UcupaintImporter:
             return False
 
         try:
-            # UCUPaintのmove downオペレーターを実行
-            result = bpy.ops.wm.y_move_layer_down()
+            # UCUPaintのmoveオペレーターを実行（direction='DOWN'）
+            result = bpy.ops.wm.y_move_layer(direction='DOWN')
 
             if result == {'FINISHED'}:
                 print(f"✅ レイヤーを下に移動: index {current_index} → {current_index + 1}")
@@ -611,6 +607,96 @@ class UcupaintImporter:
 
         print(f"📝 画像リネーム成功: '{old_name}' → '{final_name}' (UCUPaint直接取得)")
         return True
+
+    def collect_all_layer_images(self):
+        """UCUPaintの全image layerから画像を収集
+        
+        Returns:
+            list: (layer_index, layer_name, image)のタプルのリスト
+        """
+        self._ensure_yp()
+        collected_images = []
+        
+        for i, layer in enumerate(self._yp.layers):
+            layer_name = getattr(layer, 'name', 'unknown')
+            layer_type = getattr(layer, 'type', 'unknown')
+            
+            # IMAGE タイプのレイヤーのみ処理
+            if layer_type == 'IMAGE':
+                try:
+                    image = self.get_layer_image(i)
+                    if image:
+                        collected_images.append((i, layer_name, image))
+                        print(f"📷 画像収集: [{i}] '{layer_name}' - {image.name}")
+                except Exception as e:
+                    print(f"⚠️ 画像取得エラー: [{i}] '{layer_name}' - {str(e)}")
+                    
+        print(f"✅ 収集完了: {len(collected_images)}個の画像")
+        return collected_images
+    
+    def set_layer_metadata(self, layer_index: int, key: str, value) -> bool:
+        """UCUPaintレイヤーにメタデータを設定
+        
+        Args:
+            layer_index: レイヤーインデックス
+            key: メタデータのキー
+            value: 設定する値
+            
+        Returns:
+            bool: 成功した場合True
+        """
+        self._ensure_yp()
+        
+        if not (0 <= layer_index < len(self._yp.layers)):
+            print(f"⚠️ 無効なレイヤーインデックス: {layer_index}")
+            return False
+            
+        layer = self._yp.layers[layer_index]
+        
+        try:
+            # UCUPaintレイヤーのカスタムプロパティとして保存
+            setattr(layer, key, value)
+            return True
+        except Exception as e:
+            print(f"❌ メタデータ設定エラー: {str(e)}")
+            return False
+    
+    def get_layer_metadata(self, layer_index: int, key: str, default=None):
+        """UCUPaintレイヤーからメタデータを取得
+        
+        Args:
+            layer_index: レイヤーインデックス
+            key: メタデータのキー
+            default: デフォルト値
+            
+        Returns:
+            メタデータの値、存在しない場合はdefault
+        """
+        self._ensure_yp()
+        
+        if not (0 <= layer_index < len(self._yp.layers)):
+            print(f"⚠️ 無効なレイヤーインデックス: {layer_index}")
+            return default
+            
+        layer = self._yp.layers[layer_index]
+        return getattr(layer, key, default)
+    
+    def find_layer_by_metadata(self, key: str, value) -> int:
+        """メタデータからレイヤーを検索
+        
+        Args:
+            key: 検索するメタデータのキー
+            value: 検索する値
+            
+        Returns:
+            int: 見つかったレイヤーのインデックス、見つからない場合は-1
+        """
+        self._ensure_yp()
+        
+        for i, layer in enumerate(self._yp.layers):
+            if getattr(layer, key, None) == value:
+                return i
+        return -1
 
 # グローバルインスタンス
 _ucupaint_importer = None
