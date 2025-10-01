@@ -13,10 +13,10 @@
 
 import bpy
 from bpy.types import Operator
-from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
-from .external_addon_utils import get_ucupaint_importer, find_active_yp_node, ExternalAddonError
-from .layer_operations import get_client, get_debug_mode
-from .debug_helpers import print_tree_structure
+# from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
+from .external_addon_utils import get_ucupaint_importer
+from .layer_operations import get_client
+from .properties import KritaLayerItem
 import os
 import tempfile
 import json
@@ -30,12 +30,11 @@ class KRITA_OT_import_group_layers(Operator):
     bl_label = "Import Group Layers"
     bl_options = {'REGISTER', 'UNDO'}
 
-    def __init__(self):
-        """初期化時点でucupaint_importerを保持"""
-        self.ucupaint_importer = get_ucupaint_importer()
-
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context):
         props = context.scene.krita_transfer_props
+
+        # ucupaint_importerを取得してインスタンス変数に設定
+        self.ucupaint_importer = get_ucupaint_importer()
 
         # レイヤーが選択されているか確認
         if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
@@ -49,130 +48,40 @@ class KRITA_OT_import_group_layers(Operator):
             self.report({'ERROR'}, "選択されたレイヤーはグループレイヤーではありません")
             return {'CANCELLED'}
 
-        # ucupaintの利用可能性チェック
-        if not self.ucupaint_importer.is_available():
-            debug_info = self.ucupaint_importer.debug_availability()
-            self.report({'ERROR'}, "ucupaintアドオンが利用できません")
-            self.report({'INFO'}, f"デバッグ情報: 読み込み済みモジュール {len(debug_info['loaded_modules'])} 個")
-            return {'CANCELLED'}
-
-        # アクティブなY Paintノードを取得
-        yp_result = find_active_yp_node(context)
-        if not yp_result:
-            self.report({'ERROR'}, "ucupaintのY Paintノードが見つかりません")
-            return {'CANCELLED'}
-
-        yp_node, yp = yp_result
-
         # 既存レイヤーのクリーンアップ（常に実行）
-        existing_layer_count = len(yp.layers)
-        if existing_layer_count > 0:
-            print(f"🧹 既存レイヤーをクリーンアップ: {existing_layer_count}個")
-            cleanup_result = self._auto_cleanup_layers(yp, props)
-            if cleanup_result['cleaned_count'] > 0:
-                self.report({'INFO'}, f"{cleanup_result['cleaned_count']}個のレイヤーをクリーンアップしました")
+        self._auto_cleanup_layers(props)
 
         # グループ以下のレイヤーを収集
-        group_layers = self._collect_group_children(props.krita_layers, selected_layer, props.selected_layer_index)
+        group_layers: list[KritaLayerItem] = self._collect_group_children(props.krita_layers, selected_layer, props.selected_layer_index)
 
         if not group_layers:
             self.report({'WARNING'}, "グループ内にペイントレイヤーが見つかりません")
             return {'CANCELLED'}
 
-        # 一括インポート処理
-        imported_count = 0
-
-        # ucupaintの更新を一時停止してパフォーマンス向上（標準フロー準拠）
-        yp.halt_update = True
-        yp.halt_reconnect = True
-
-        imported_count = self._import_layers(context, group_layers, yp_node.node_tree)
+        imported_count = self._import_layers(context, group_layers)
 
         # アクティブグループ情報を保存
         props.active_group_id = selected_layer.layer_id
-        props.active_group_name = selected_layer.layer_name.split('/')[-1]
-        props.active_group_path = selected_layer.layer_name
+        props.active_group_name = selected_layer.layer_name
 
         print(f"📌 アクティブグループを更新: '{props.active_group_path}' (ID: {props.active_group_id})")
 
         self.report({'INFO'}, f"グループ '{selected_layer.layer_name}' から {imported_count} 個のレイヤーをインポートしました")
         return {'FINISHED'}
 
-    def _auto_cleanup_layers(self, yp, props):
+    def _auto_cleanup_layers(self, props):
         """ucupaintレイヤーの自動クリーンアップ"""
-        cleanup_result = {
-            'cleaned_count': 0,
-            'cleaned_images': [],
-            'errors': []
-        }
+        # external_addon_utilsに全てのクリーンアップ処理を委譲
+        cleanup_result = self.ucupaint_importer.reset_ucupaint_to_clean_state()
 
-        yp_result = find_active_yp_node(bpy.context)
-        if not yp_result:
-            cleanup_result['errors'].append("Y Paintノードが見つかりません")
-            return cleanup_result
-
-        yp_node, yp = yp_result
-        layer_count = len(yp.layers)
-
-        if layer_count == 0:
-            return cleanup_result
-
-        layer_module = self.ucupaint_importer._import_layer_module()
-        if not hasattr(layer_module, 'remove_layer'):
-            cleanup_result['errors'].append("ucupaintのremove_layer関数が見つかりません")
-            return cleanup_result
-
-        removed_images = []
-
-        for i in range(layer_count - 1, -1, -1):
-            try:
-                layer = yp.layers[i]
-                layer_name = layer.name if hasattr(layer, 'name') else f"Layer {i}"
-
-                if hasattr(layer, 'image_name') and layer.image_name:
-                    image = bpy.data.images.get(layer.image_name)
-                    if image:
-                        removed_images.append(image.name)
-
-                remove_layer_func = layer_module.remove_layer
-                remove_layer_func(yp, i, remove_on_disk=False)
-                cleanup_result['cleaned_count'] += 1
-
-            except Exception as e:
-                cleanup_result['errors'].append(f"レイヤー {i}: {str(e)}")
-                continue
-
-        cleanup_result['cleaned_images'] = self._cleanup_krita_images_silent(removed_images)
-
-        self.ucupaint_importer.reset_ucupaint_to_clean_state()
-
+        # プロパティのクリア
         props.active_group_id = ""
         props.active_group_name = ""
-        props.active_group_path = ""
 
         return cleanup_result
 
-    def _cleanup_krita_images_silent(self, removed_image_names):
-        """Krita関連画像を静かにクリーンアップ"""
-        cleaned_count = 0
-
-        for image_name in removed_image_names:
-            image = bpy.data.images.get(image_name)
-            if image and hasattr(image, 'get'):
-                if image.get('krita_layer_id') or image.get('krita_layer_path'):
-                    if image.users == 0:
-                        bpy.data.images.remove(image)
-                        cleaned_count += 1
-                    else:
-                        if 'krita_layer_id' in image:
-                            del image['krita_layer_id']
-                        if 'krita_layer_path' in image:
-                            del image['krita_layer_path']
-
-        return cleaned_count
-
-    def _collect_group_children(self, all_layers, group_layer, group_index):
-        """フラットなリストからdepthを利用してグループの子レイヤーを抽出
+    def _collect_group_children(self, all_layers: list[KritaLayerItem], group_layer: KritaLayerItem, group_index: int):
+        """フラットなリストからdepthを利用してグループの子レイヤーを抽出し、depthを正規化
 
         Args:
             all_layers: すべてのレイヤーのリスト
@@ -180,12 +89,12 @@ class KRITA_OT_import_group_layers(Operator):
             group_index: グループレイヤーのインデックス
 
         Returns:
-            list: グループの直接の子レイヤーのリスト
+            list: グループの全子レイヤーのリスト（depthは0ベースに正規化済み）
         """
         children = []
         group_depth = group_layer.depth
 
-        # グループレイヤーより後のレイヤーを走査
+        # グループレイヤーより後のレイヤーを走査して全ての子レイヤーを収集
         for i in range(group_index + 1, len(all_layers)):
             layer = all_layers[i]
 
@@ -193,18 +102,31 @@ class KRITA_OT_import_group_layers(Operator):
             if layer.depth <= group_depth:
                 break
 
-            # 深度がグループより1つ深い場合のみ直接の子レイヤー
-            if layer.depth == group_depth + 1:
-                children.append(layer)
+            # グループより深いレイヤーは全て子レイヤー
+            children.append(layer)
 
-        print(f"📁 グループ '{group_layer.layer_name}' (depth: {group_depth}) 下の直接の子レイヤー: {len(children)}個")
+        # depthを正規化: グループ直下（depth = group_depth + 1）が0になるようにシフト
+        depth_offset = group_depth + 1
+        for layer in children:
+            layer.depth = layer.depth - depth_offset
+
+        print(f"📁 グループ '{group_layer.layer_name}' (depth: {group_depth}) 下の全子レイヤー: {len(children)}個（depth正規化済み）")
         return children
 
-    def _import_layers(self, context, group_layers, node_tree):
+    def _import_layers(self, context: bpy.types.Context, layers: list[KritaLayerItem]):
         """平坦化されたレイヤー構造から直接ucupaintのレイヤー構造を構築"""
-        for layer in group_layers:
+        expected_depth = 0
+
+        for layer in layers:
             if layer.layer_type == 'grouplayer':
-                self._create_group_layer(layer.layer_name, node_tree)
+                self._create_group_layer(layer.layer_name)
+                expected_depth += 1
+            elif layer.layer_type == 'paintlayer':
+                self._create_paint_layer(context, layer, layer.layer_name)
+
+            if layer.depth < expected_depth:
+                self.ucupaint_importer.move_layer_up()
+
 
     def _import_layers_with_natural_hierarchy(self, context, group_layers, node_tree):
         """UCUPaint自然仕様に基づく階層構造の直接変換"""
@@ -486,47 +408,48 @@ class KRITA_OT_import_group_layers(Operator):
         print(f"         ❌ 参照ID {reference_id[:8]}...が見つかりません")
         return -1
 
-    def _create_group_layer(self, layer_name, node_tree):
+    def _create_group_layer(self, layer_name):
         """Group Layerを作成（UCUPaint自然仕様使用）"""
         return self.ucupaint_importer.add_new_layer(
             layer_name=layer_name,
             layer_type='GROUP',
         )
 
-    def _create_paint_layer(self, context, layer_item, layer_name, node_tree):
+    def _create_paint_layer(self, context: bpy.types.Context, layer_item: KritaLayerItem, layer_name: str):
         """Paint Layerを作成（UCUPaint自然仕様使用）"""
         # 画像ファイルから直接レイヤー作成
         image_path = self._get_layer_image_path(context, layer_item)
         if not image_path:
             print(f"⚠️ 画像パス取得失敗: '{layer_name}' - 空のレイヤーを作成します")
             # 画像なしでレイヤーを作成（UCUPaintがアクティブレイヤーに基づいて自動配置）
-            layer = self.ucupaint_importer.add_new_layer(
-                layer_name=layer_name,
+            layer_index = self.ucupaint_importer.add_layer(
+                name=layer_name,
                 layer_type='IMAGE',
-                blend_type='MIX'
+                blend_mode='MIX'
             )
         else:
-            # y_open_image_to_layerを使用して画像ファイルから直接作成
-            layer = self.ucupaint_importer.add_new_layer_from_image_file(
-                image_path=image_path,
-                layer_name=layer_name,
-                blend_type='MIX'
+            # ファイルから画像レイヤーを作成
+            layer_index = self.ucupaint_importer.add_layer(
+                name=layer_name,
+                source='file',
+                source_data=image_path,
+                blend_mode='MIX'
             )
 
-            if not layer:
+            if layer_index == None:
                 raise RuntimeError(f"レイヤー '{layer_name}' の作成に失敗しました")
 
             # 作成されたレイヤーの画像にKritaレイヤーIDを設定（統一インターフェイス使用）
-            image = self.ucupaint_importer.get_layer_image(layer)
+            image = self.ucupaint_importer.get_layer_image(layer_index)
             if image:
                 image['krita_layer_id'] = layer_item.layer_id
                 image['krita_layer_path'] = layer_item.layer_name
             else:
                 raise RuntimeError(f"レイヤー '{layer_name}' の画像が見つかりません")
 
-        return layer
+        return layer_index
 
-    def _get_layer_image_path(self, context, layer_item):
+    def _get_layer_image_path(self, context: bpy.types.Context, layer_item: KritaLayerItem):
         """Kritaからレイヤー画像のファイルパスを取得"""
         try:
             client = get_client(context)

@@ -12,11 +12,11 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import bpy
-from bpy.props import StringProperty, BoolProperty, EnumProperty, CollectionProperty, IntProperty
-from bpy.types import Operator, PropertyGroup, AddonPreferences
+from bpy.types import Operator
 from .krita_xmlrpc_client import KritaXMLRPCClient, KritaServerError, KritaConnectionError
 from .ui_panels import ui_classes
 from .layer_operators import layer_operator_classes
+from .properties import property_classes, KritaTransferProperties
 import sys
 
 bl_info = {
@@ -30,114 +30,6 @@ bl_info = {
     "doc_url": "",
     "category": "Import-Export",
 }
-
-
-class KritaTransferPreferences(AddonPreferences):
-    """アドオンのPreferences設定"""
-    bl_idname = __name__
-
-    debug_mode: BoolProperty(
-        name="Debug Mode",
-        description="デバッグ情報を表示（接続時の詳細な時間計測など）",
-        default=False
-    )
-
-    def draw(self, context):
-        layout = self.layout
-        layout.prop(self, "debug_mode")
-
-        if self.debug_mode:
-            layout.label(text="デバッグモード有効: 詳細な接続情報が表示されます", icon='INFO')
-
-
-class KritaLayerItem(PropertyGroup):
-    """Kritaレイヤー情報を保持するプロパティ"""
-    layer_id: StringProperty(name="Layer ID", default="")
-    layer_name: StringProperty(name="Layer Name", default="")
-    visible: BoolProperty(name="Visible", default=True)
-    opacity: IntProperty(name="Opacity", default=100, min=0, max=100)
-    width: IntProperty(name="Width", default=0)
-    height: IntProperty(name="Height", default=0)
-    blend_mode: StringProperty(name="Blend Mode", default="normal")
-
-    # 新しいフィールド
-    layer_type: StringProperty(name="Layer Type", default="paintlayer")
-    depth: IntProperty(name="Depth", default=0, min=0)
-    locked: BoolProperty(name="Locked", default=False)
-    pinned: BoolProperty(name="Pinned", default=False)
-    x: IntProperty(name="X Position", default=0)
-    y: IntProperty(name="Y Position", default=0)
-    color_label: IntProperty(name="Color Label", default=0, min=0, max=255)
-    position_in_parent: IntProperty(name="Position in Parent", default=0)
-    has_mask: BoolProperty(name="Has Mask", default=False)
-
-
-class KritaTransferProperties(PropertyGroup):
-    """プロパティグループ：アドオンの設定を保持"""
-
-    # XMLRPCサーバー設定
-    xmlrpc_host: StringProperty(
-        name="Host",
-        description="Krita XMLRPC server host",
-        default="localhost"
-    )
-
-    xmlrpc_port: IntProperty(
-        name="Port",
-        description="Krita XMLRPC server port",
-        default=9001,
-        min=1024,
-        max=65535
-    )
-
-    # 画像保存ディレクトリ設定
-    image_directory: StringProperty(
-        name="Image Directory",
-        description="Kritaから画像を書き出すディレクトリパス",
-        default="",
-        subtype='DIR_PATH'
-    )
-
-    # Kritaレイヤー一覧
-    krita_layers: CollectionProperty(type=KritaLayerItem)
-    selected_layer_index: IntProperty(default=-1)
-
-    # UIモード切り替え
-    ui_mode: EnumProperty(
-        name="UI Mode",
-        description="UIモードの選択",
-        items=[
-            ('SIMPLE', "Simple Mode", "シンプルモード"),
-            ('UCUPAINT', "Ucupaint Mode", "Ucupaintモード")
-        ],
-        default='SIMPLE'
-    )
-
-    # アクティブグループ管理
-    active_group_id: StringProperty(
-        name="Active Group ID",
-        description="最後にインポートしたアクティブグループのレイヤーID",
-        default=""
-    )
-
-    active_group_name: StringProperty(
-        name="Active Group Name",
-        description="最後にインポートしたアクティブグループ名",
-        default=""
-    )
-
-    active_group_path: StringProperty(
-        name="Active Group Path",
-        description="最後にインポートしたアクティブグループの階層パス",
-        default=""
-    )
-
-    # 自動クリーンアップ設定
-    auto_cleanup_on_group_change: BoolProperty(
-        name="Auto Cleanup on Group Change",
-        description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
-        default=True
-    )
 
 
 def create_client(host: str, port: int) -> KritaXMLRPCClient:
@@ -297,10 +189,7 @@ class KRITA_OT_test_connection(Operator):
 
 
 # 登録用のクラスリスト
-classes = [
-    KritaTransferPreferences,
-    KritaLayerItem,
-    KritaTransferProperties,
+classes = property_classes + [
     KRITA_OT_import_layers,
     KRITA_OT_export_layers,
     KRITA_OT_sync_layers,

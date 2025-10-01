@@ -17,6 +17,7 @@ from bpy.types import Operator
 from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
 from .debug_helpers import writeln
 import os
+from .properties import KritaLayerItem
 
 
 def get_client(context):
@@ -364,7 +365,7 @@ class KRITA_OT_layer_to_image(Operator):
             self.report({'ERROR'}, "レイヤーが選択されていません")
             return {'CANCELLED'}
 
-        selected_layer = props.krita_layers[props.selected_layer_index]
+        selected_layer: KritaLayerItem = props.krita_layers[props.selected_layer_index]
 
         try:
             # 出力ファイルパスを生成
@@ -397,8 +398,7 @@ class KRITA_OT_layer_to_image(Operator):
                 return {'CANCELLED'}
 
             # 画像名をレイヤー名から生成（重複回避）
-            base_name = selected_layer.layer_name.split('/')[-1] if '/' in selected_layer.layer_name else selected_layer.layer_name
-            image_name = base_name
+            image_name = selected_layer.layer_name
 
             # 重複チェックと番号付け
             counter = 1
@@ -409,7 +409,7 @@ class KRITA_OT_layer_to_image(Operator):
                     break  # 同じレイヤーの画像なので更新する
                 else:
                     counter += 1
-                    image_name = f"{base_name}.{counter:03d}"
+                    image_name = f"{image_name}.{counter:03d}"
 
             # PNG画像を読み込み
             load_start = time.time()
