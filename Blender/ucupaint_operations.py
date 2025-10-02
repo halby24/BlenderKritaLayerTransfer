@@ -144,7 +144,7 @@ class KRITA_OT_import_group_layers(Operator):
                 print(f"📝 メタデータ設定完了: '{layer.layer_name}' (ID: {layer.layer_id})")
 
             if layer.depth < expected_depth:
-                self.ucupaint_importer.move_layer_up()
+                self.ucupaint_importer.move_layer(direction='UP', inout='OUT')
 
     def _embed_layer_metadata(self, layer_index: int, node: dict[str, Any]):
         """UCUPaintレイヤーにメタデータを埋め込み
@@ -167,10 +167,10 @@ class KRITA_OT_import_group_layers(Operator):
 
         self.ucupaint_importer.set_layer_metadata(layer_index, 'direct_reference_id', reference_id)
 
-        print(f"      💾 メタデータ埋め込み完了: インデックス {layer_index}")
-        print(f"         参照ID: {reference_id[:8]}...")
+        print(f"💾 メタデータ埋め込み完了: インデックス {layer_index}")
+        print(f"   参照ID: {reference_id[:8]}...")
         if krita_layer:
-            print(f"         KritaID: {krita_layer.layer_id[:8]}...")
+            print(f"   KritaID: {krita_layer.layer_id[:8]}...")
 
         return reference_id
 
@@ -287,6 +287,116 @@ class KRITA_OT_import_group_layers(Operator):
             return None
 
 
+class KritaExportHelper:
+    """Krita送信の共通処理を提供するヘルパークラス"""
+
+    @staticmethod
+    def export_image_to_krita(client, image, layer_name: str, krita_layer_id: str):
+        """単一画像をKritaに送信"""
+        try:
+            print(f"📤 Kritaに画像送信中: '{layer_name}' -> レイヤーID {krita_layer_id}")
+
+            # 画像を一時ファイルとして保存
+            temp_path = KritaExportHelper.save_image_to_temp(image)
+            if not temp_path:
+                return False
+
+            try:
+                # Krita側のレイヤーに画像を更新
+                result = client.set_layer_image(krita_layer_id, temp_path)
+
+                if result:
+                    print(f"✅ Krita更新成功: '{layer_name}' (ID: {krita_layer_id})")
+                    return True
+                else:
+                    print(f"❌ Krita更新失敗: '{layer_name}' (ID: {krita_layer_id})")
+                    return False
+
+            finally:
+                # 一時ファイルを削除
+                try:
+                    os.remove(temp_path)
+                except:
+                    pass
+
+        except Exception as e:
+            print(f"❌ 画像送信エラー: '{layer_name}' - {str(e)}")
+            return False
+
+    @staticmethod
+    def save_image_to_temp(image):
+        """画像を一時ファイルとして保存"""
+        try:
+            # 一時ディレクトリに保存
+            temp_dir = tempfile.gettempdir()
+            safe_name = "".join(c for c in image.name if c.isalnum() or c in (' ', '_', '-')).rstrip()
+            temp_filename = f"blender_export_{safe_name}_{hash(image.name) % 10000}.png"
+            temp_path = os.path.join(temp_dir, temp_filename)
+
+            # Blenderの画像保存
+            image.save_render(temp_path)
+
+            if os.path.exists(temp_path):
+                print(f"💾 一時ファイル保存成功: {temp_path}")
+                return temp_path
+            else:
+                print(f"❌ 一時ファイル保存失敗: {temp_path}")
+                return None
+
+        except Exception as e:
+            print(f"❌ 一時ファイル保存エラー: {str(e)}")
+            return None
+
+class KRITA_OT_export_active_layer(Operator):
+    """アクティブなucupaintレイヤーの画像をKritaに送信"""
+    bl_idname = "krita.export_active_layer"
+    bl_label = "Export Active Layer to Krita"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        print(f"🚀 アクティブレイヤーをKritaに送信開始")
+
+        try:
+            ucupaint_importer = get_ucupaint_importer()
+
+            # アクティブレイヤーの画像を取得
+            active_layer_image = ucupaint_importer.get_active_layer_image()
+
+            if not active_layer_image:
+                self.report({'WARNING'}, "アクティブなレイヤーまたは画像が見つかりません")
+                return {'CANCELLED'}
+
+            layer_index, layer_name, image = active_layer_image
+
+            # KritaレイヤーIDが設定されているかチェック
+            krita_layer_id = image.get('krita_layer_id') if hasattr(image, 'get') else None
+
+            if not krita_layer_id:
+                self.report({'WARNING'}, f"レイヤー '{layer_name}' にKritaレイヤーIDが設定されていません")
+                return {'CANCELLED'}
+
+            # Kritaサーバーに接続
+            client = get_client(context)
+            if not client.connect():
+                self.report({'ERROR'}, "Kritaサーバーに接続できませんでした")
+                return {'CANCELLED'}
+
+            try:
+                if KritaExportHelper.export_image_to_krita(client, image, layer_name, krita_layer_id):
+                    self.report({'INFO'}, f"レイヤー '{layer_name}' をKritaに送信しました")
+                    return {'FINISHED'}
+                else:
+                    self.report({'ERROR'}, f"レイヤー '{layer_name}' の送信に失敗しました")
+                    return {'CANCELLED'}
+
+            finally:
+                client.disconnect()
+
+        except Exception as e:
+            print(f"❌ アクティブレイヤー送信エラー: {str(e)}")
+            self.report({'ERROR'}, f"送信処理エラー: {str(e)}")
+            return {'CANCELLED'}
+
 class KRITA_OT_export_active_group(Operator):
     """ucupaintのimage layerの画像をKritaに送信"""
     bl_idname = "krita.export_active_group"
@@ -332,7 +442,7 @@ class KRITA_OT_export_active_group(Operator):
                         continue
 
                     try:
-                        if self._export_image_to_krita(client, image, layer_name, krita_layer_id):
+                        if KritaExportHelper.export_image_to_krita(client, image, layer_name, krita_layer_id):
                             success_count += 1
                             print(f"✅ 送信成功: '{layer_name}'")
                         else:
@@ -361,64 +471,9 @@ class KRITA_OT_export_active_group(Operator):
             return {'CANCELLED'}
 
 
-    def _export_image_to_krita(self, client, image, layer_name: str, krita_layer_id: str):
-        """単一画像をKritaに送信"""
-        try:
-            print(f"📤 Kritaに画像送信中: '{layer_name}' -> レイヤーID {krita_layer_id}")
-
-            # 画像を一時ファイルとして保存
-            temp_path = self._save_image_to_temp(image)
-            if not temp_path:
-                return False
-
-            try:
-                # Krita側のレイヤーに画像を更新
-                result = client.set_layer_image(krita_layer_id, temp_path)
-
-                if result:
-                    print(f"✅ Krita更新成功: '{layer_name}' (ID: {krita_layer_id})")
-                    return True
-                else:
-                    print(f"❌ Krita更新失敗: '{layer_name}' (ID: {krita_layer_id})")
-                    return False
-
-            finally:
-                # 一時ファイルを削除
-                try:
-                    os.remove(temp_path)
-                except:
-                    pass
-
-        except Exception as e:
-            print(f"❌ 画像送信エラー: '{layer_name}' - {str(e)}")
-            return False
-
-    def _save_image_to_temp(self, image):
-        """画像を一時ファイルとして保存"""
-        try:
-            # 一時ディレクトリに保存
-            temp_dir = tempfile.gettempdir()
-            safe_name = "".join(c for c in image.name if c.isalnum() or c in (' ', '_', '-')).rstrip()
-            temp_filename = f"blender_export_{safe_name}_{hash(image.name) % 10000}.png"
-            temp_path = os.path.join(temp_dir, temp_filename)
-
-            # Blenderの画像保存
-            image.save_render(temp_path)
-
-            if os.path.exists(temp_path):
-                print(f"💾 一時ファイル保存成功: {temp_path}")
-                return temp_path
-            else:
-                print(f"❌ 一時ファイル保存失敗: {temp_path}")
-                return None
-
-        except Exception as e:
-            print(f"❌ 一時ファイル保存エラー: {str(e)}")
-            return None
-
-
 # エクスポート用のクラスリスト
 ucupaint_operation_classes = [
     KRITA_OT_import_group_layers,
+    KRITA_OT_export_active_layer,
     KRITA_OT_export_active_group,
 ]

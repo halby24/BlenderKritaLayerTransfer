@@ -87,24 +87,6 @@ class VIEW3D_PT_krita_transfer(Panel):
                 export_row = active_box.row(align=True)
                 export_row.operator("krita.export_active_group", text="Export to Krita", icon='EXPORT')
 
-            # Ucupaintモードの機能をここに追加
-            ucupaint_box = col.box()
-            ucupaint_box.label(text="Ucupaint Features:", icon='BRUSH_DATA')
-
-            # ブラシ設定
-            brush_row = ucupaint_box.row(align=True)
-            brush_row.label(text="Brush Settings:")
-            brush_row.operator("krita.refresh_layers", text="Sync Brushes", icon='BRUSH_DATA')
-
-            # レイヤー操作
-            layer_row = ucupaint_box.row(align=True)
-            layer_row.label(text="Layer Tools:")
-            layer_row.operator("krita.refresh_layers", text="Auto Layer", icon='AUTO')
-
-            # ペイントモード
-            paint_row = ucupaint_box.row(align=True)
-            paint_row.label(text="Paint Mode:")
-            paint_row.operator("krita.refresh_layers", text="Start Painting", icon='BRUSH_DATA')
 
             # ユーティリティ機能
             col.separator()
@@ -211,7 +193,11 @@ class VIEW3D_PT_krita_group_layers(Panel):
                 props = context.scene.krita_transfer_props
                 if props.active_group_id:
                     export_row = info_box.row(align=True)
-                    export_row.operator("krita.export_active_group", text="Export to Krita", icon='EXPORT')
+                    export_row.operator("krita.export_active_group", text="Transfer all layers to Krita", icon='EXPORT')
+                    
+                    # アクティブレイヤー単独送信ボタン
+                    active_layer_row = info_box.row(align=True)
+                    active_layer_row.operator("krita.export_active_layer", text="Transfer layer to Krita", icon='MATERIAL')
 
 
 class VIEW3D_PT_krita_layers(Panel):

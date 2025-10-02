@@ -390,16 +390,28 @@ class UcupaintImporter:
             return self._yp.layers[index]
         return None
 
-    def move_layer_up(self, layer_index=None):
-        """レイヤーを上に移動（Operator使用）
+    def move_layer(self, direction: str = 'UP', inout: str | None = None, layer_index: int | None = None) -> bool:
+        """レイヤーを移動（統一インターフェース）
 
         Args:
+            direction: 移動方向 ('UP' または 'DOWN')
+            inout: グループ内外移動の指定
+                - None: 通常の移動 (y_move_layer使用)
+                - 'IN': グループ内に移動 (y_move_in_out_layer_group使用)
+                - 'OUT': グループ外に移動 (y_move_in_out_layer_group使用)
             layer_index: 移動するレイヤーのインデックス。Noneの場合はアクティブレイヤーを移動
 
         Returns:
             bool: 成功した場合True
         """
         self._ensure_yp()
+
+        # パラメータ検証
+        if direction not in ['UP', 'DOWN']:
+            raise ExternalAddonError(f"無効なdirection: {direction}。'UP'または'DOWN'を指定してください")
+
+        if inout is not None and inout not in ['IN', 'OUT']:
+            raise ExternalAddonError(f"無効なinout: {inout}。None、'IN'、または'OUT'を指定してください")
 
         # レイヤーインデックスの設定
         if layer_index is not None:
@@ -409,63 +421,35 @@ class UcupaintImporter:
 
         current_index = self._yp.active_layer_index
 
-        # 既に最上位の場合は何もしない
-        if current_index <= 0:
-            print(f"⚠️ レイヤーは既に最上位です")
-            return False
+        # 境界チェック（通常移動の場合のみ）
+        if inout is None:
+            if direction == 'UP' and current_index <= 0:
+                print(f"⚠️ レイヤーは既に最上位です")
+                return False
+            elif direction == 'DOWN' and current_index >= len(self._yp.layers) - 1:
+                print(f"⚠️ レイヤーは既に最下位です")
+                return False
 
         try:
-            # UCUPaintのmoveオペレーターを実行（direction='UP'）
-            result = bpy.ops.wm.y_move_layer(direction='UP')
+            # オペレーターの選択と実行
+            if inout is None:
+                # 通常の移動
+                result = bpy.ops.wm.y_move_layer(direction=direction)
+                operation_desc = f"通常移動({direction})"
+            else:
+                # グループ内外移動
+                result = bpy.ops.wm.y_move_in_out_layer_group(direction=direction)
+                operation_desc = f"グループ{inout}移動({direction})"
 
             if result == {'FINISHED'}:
-                print(f"✅ レイヤーを上に移動: index {current_index} → {current_index - 1}")
+                print(f"✅ レイヤー移動成功: {operation_desc}")
                 return True
             else:
-                print(f"❌ レイヤー移動失敗: {result}")
+                print(f"❌ レイヤー移動失敗: {operation_desc} - {result}")
                 return False
 
         except Exception as e:
-            print(f"❌ レイヤー移動エラー: {str(e)}")
-            raise ExternalAddonError(f"レイヤー移動エラー: {str(e)}")
-
-    def move_layer_down(self, layer_index=None):
-        """レイヤーを下に移動（Operator使用）
-
-        Args:
-            layer_index: 移動するレイヤーのインデックス。Noneの場合はアクティブレイヤーを移動
-
-        Returns:
-            bool: 成功した場合True
-        """
-        self._ensure_yp()
-
-        # レイヤーインデックスの設定
-        if layer_index is not None:
-            if not (0 <= layer_index < len(self._yp.layers)):
-                raise ExternalAddonError(f"無効なレイヤーインデックス: {layer_index}")
-            self._yp.active_layer_index = layer_index
-
-        current_index = self._yp.active_layer_index
-
-        # 既に最下位の場合は何もしない
-        if current_index >= len(self._yp.layers) - 1:
-            print(f"⚠️ レイヤーは既に最下位です")
-            return False
-
-        try:
-            # UCUPaintのmoveオペレーターを実行（direction='DOWN'）
-            result = bpy.ops.wm.y_move_layer(direction='DOWN')
-
-            if result == {'FINISHED'}:
-                print(f"✅ レイヤーを下に移動: index {current_index} → {current_index + 1}")
-                return True
-            else:
-                print(f"❌ レイヤー移動失敗: {result}")
-                return False
-
-        except Exception as e:
-            print(f"❌ レイヤー移動エラー: {str(e)}")
+            print(f"❌ レイヤー移動エラー: {operation_desc} - {str(e)}")
             raise ExternalAddonError(f"レイヤー移動エラー: {str(e)}")
 
     def _cleanup_krita_images_from_data_blocks(self):
@@ -610,17 +594,17 @@ class UcupaintImporter:
 
     def collect_all_layer_images(self):
         """UCUPaintの全image layerから画像を収集
-        
+
         Returns:
             list: (layer_index, layer_name, image)のタプルのリスト
         """
         self._ensure_yp()
         collected_images = []
-        
+
         for i, layer in enumerate(self._yp.layers):
             layer_name = getattr(layer, 'name', 'unknown')
             layer_type = getattr(layer, 'type', 'unknown')
-            
+
             # IMAGE タイプのレイヤーのみ処理
             if layer_type == 'IMAGE':
                 try:
@@ -630,29 +614,61 @@ class UcupaintImporter:
                         print(f"📷 画像収集: [{i}] '{layer_name}' - {image.name}")
                 except Exception as e:
                     print(f"⚠️ 画像取得エラー: [{i}] '{layer_name}' - {str(e)}")
-                    
+
         print(f"✅ 収集完了: {len(collected_images)}個の画像")
         return collected_images
     
+    def get_active_layer_image(self):
+        """UCUPaintのアクティブレイヤーの画像を取得
+        
+        Returns:
+            tuple: (layer_index, layer_name, image) または None
+        """
+        self._ensure_yp()
+        
+        # アクティブレイヤーインデックスを取得
+        active_index = self._yp.active_layer_index
+        if active_index < 0 or active_index >= len(self._yp.layers):
+            return None
+            
+        layer = self._yp.layers[active_index]
+        layer_name = getattr(layer, 'name', 'unknown')
+        layer_type = getattr(layer, 'type', 'unknown')
+        
+        # IMAGE タイプのレイヤーのみ処理
+        if layer_type != 'IMAGE':
+            print(f"⚠️ アクティブレイヤー '{layer_name}' は画像レイヤーではありません (type: {layer_type})")
+            return None
+            
+        try:
+            image = self.get_layer_image(active_index)
+            if image:
+                print(f"📷 アクティブレイヤー画像取得: [{active_index}] '{layer_name}' - {image.name}")
+                return (active_index, layer_name, image)
+        except Exception as e:
+            print(f"⚠️ アクティブレイヤー画像取得エラー: [{active_index}] '{layer_name}' - {str(e)}")
+            
+        return None
+
     def set_layer_metadata(self, layer_index: int, key: str, value) -> bool:
         """UCUPaintレイヤーにメタデータを設定
-        
+
         Args:
             layer_index: レイヤーインデックス
             key: メタデータのキー
             value: 設定する値
-            
+
         Returns:
             bool: 成功した場合True
         """
         self._ensure_yp()
-        
+
         if not (0 <= layer_index < len(self._yp.layers)):
             print(f"⚠️ 無効なレイヤーインデックス: {layer_index}")
             return False
-            
+
         layer = self._yp.layers[layer_index]
-        
+
         try:
             # UCUPaintレイヤーのカスタムプロパティとして保存
             setattr(layer, key, value)
@@ -660,39 +676,39 @@ class UcupaintImporter:
         except Exception as e:
             print(f"❌ メタデータ設定エラー: {str(e)}")
             return False
-    
+
     def get_layer_metadata(self, layer_index: int, key: str, default=None):
         """UCUPaintレイヤーからメタデータを取得
-        
+
         Args:
             layer_index: レイヤーインデックス
             key: メタデータのキー
             default: デフォルト値
-            
+
         Returns:
             メタデータの値、存在しない場合はdefault
         """
         self._ensure_yp()
-        
+
         if not (0 <= layer_index < len(self._yp.layers)):
             print(f"⚠️ 無効なレイヤーインデックス: {layer_index}")
             return default
-            
+
         layer = self._yp.layers[layer_index]
         return getattr(layer, key, default)
-    
+
     def find_layer_by_metadata(self, key: str, value) -> int:
         """メタデータからレイヤーを検索
-        
+
         Args:
             key: 検索するメタデータのキー
             value: 検索する値
-            
+
         Returns:
             int: 見つかったレイヤーのインデックス、見つからない場合は-1
         """
         self._ensure_yp()
-        
+
         for i, layer in enumerate(self._yp.layers):
             if getattr(layer, key, None) == value:
                 return i
