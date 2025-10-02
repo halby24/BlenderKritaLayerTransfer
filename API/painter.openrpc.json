@@ -1,0 +1,14 @@
+{
+  "openrpc": "1.2.6",
+  "info": {
+    "version": "1.0.0",
+    "title": "Blender-Krita Layer Transfer Painter API",
+    "description": "BlenderとKrita間でレイヤー情報を同期するためのRPC API",
+    "license": {
+      "name": "GPLv3"
+    }
+  },
+  "methods": [
+
+  ]
+}

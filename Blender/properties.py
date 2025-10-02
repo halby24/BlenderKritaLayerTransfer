@@ -15,18 +15,26 @@
 プロパティグループとアドオン設定
 """
 
-from bpy.props import StringProperty, BoolProperty, EnumProperty, CollectionProperty, IntProperty
+from bpy.props import (
+    StringProperty,
+    BoolProperty,
+    EnumProperty,
+    CollectionProperty,
+    IntProperty,
+    PointerProperty,
+)
 from bpy.types import PropertyGroup, AddonPreferences
 
 
-class KritaTransferPreferences(AddonPreferences):
+class PreferencesProperties(AddonPreferences):
     """アドオンのPreferences設定"""
+
     bl_idname = __package__
 
     debug_mode: BoolProperty(
         name="Debug Mode",
         description="デバッグ情報を表示（接続時の詳細な時間計測など）",
-        default=False
+        default=False,
     )
 
     def draw(self, context):
@@ -34,11 +42,34 @@ class KritaTransferPreferences(AddonPreferences):
         layout.prop(self, "debug_mode")
 
         if self.debug_mode:
-            layout.label(text="デバッグモード有効: 詳細な接続情報が表示されます", icon='INFO')
+            layout.label(
+                text="デバッグモード有効: 詳細な接続情報が表示されます", icon="INFO"
+            )
 
 
-class KritaLayerItem(PropertyGroup):
+class RpcProperties(PropertyGroup):
+    """RPC接続管理用プロパティ"""
+
+    host: StringProperty(
+        name="Host", description="RPC server host", default="localhost"
+    )
+
+    port: IntProperty(
+        name="Port",
+        description="RPC server port",
+        default=9001,
+        min=1024,
+        max=65535,
+    )
+
+    is_connected: BoolProperty(
+        name="Is Connected", description="接続状態", default=False
+    )
+
+
+class ExternalLayerItem(PropertyGroup):
     """Kritaレイヤー情報を保持するプロパティ"""
+
     layer_id: StringProperty(name="Layer ID", default="")
     layer_name: StringProperty(name="Layer Name", default="")
     visible: BoolProperty(name="Visible", default=True)
@@ -59,71 +90,60 @@ class KritaLayerItem(PropertyGroup):
     has_mask: BoolProperty(name="Has Mask", default=False)
 
 
-class KritaTransferProperties(PropertyGroup):
+class ExternalLayerTransferProperties(PropertyGroup):
     """プロパティグループ：アドオンの設定を保持"""
 
-    # XMLRPCサーバー設定
-    xmlrpc_host: StringProperty(
-        name="Host",
-        description="Krita XMLRPC server host",
-        default="localhost"
-    )
-
-    xmlrpc_port: IntProperty(
-        name="Port",
-        description="Krita XMLRPC server port",
-        default=9001,
-        min=1024,
-        max=65535
-    )
+    # RPC接続設定
+    rpc: PointerProperty(type=RpcProperties)
 
     # 画像保存ディレクトリ設定
     image_directory: StringProperty(
         name="Image Directory",
         description="Kritaから画像を書き出すディレクトリパス",
         default="",
-        subtype='DIR_PATH'
+        subtype="DIR_PATH",
     )
 
     # Kritaレイヤー一覧
-    krita_layers: CollectionProperty(type=KritaLayerItem)
+    krita_layers: CollectionProperty(type=ExternalLayerItem)
     selected_layer_index: IntProperty(default=-1)
 
     # UIモード切り替え
-    ui_mode: EnumProperty(
-        name="UI Mode",
+    mode: EnumProperty(
+        name="Mode",
         description="UIモードの選択",
         items=[
-            ('SIMPLE', "Simple Mode", "シンプルモード"),
-            ('UCUPAINT', "Ucupaint Mode", "Ucupaintモード")
+            ("SIMPLE", "Simple Mode", "シンプルモード"),
+            ("UCUPAINT", "Ucupaint Mode", "Ucupaintモード"),
         ],
-        default='SIMPLE'
+        default="SIMPLE",
     )
 
     # アクティブグループ管理
     active_group_id: StringProperty(
         name="Active Group ID",
         description="最後にインポートしたアクティブグループのレイヤーID",
-        default=""
+        default="",
     )
 
     active_group_name: StringProperty(
         name="Active Group Name",
         description="最後にインポートしたアクティブグループ名",
-        default=""
+        default="",
     )
 
     # 自動クリーンアップ設定
     auto_cleanup_on_group_change: BoolProperty(
         name="Auto Cleanup on Group Change",
         description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
-        default=True
+        default=True,
     )
 
 
 # 登録用のクラスリスト
 property_classes = [
-    KritaTransferPreferences,
-    KritaLayerItem,
-    KritaTransferProperties,
+    PreferencesProperties,
+    RpcProperties,
+    ExternalLayerItem,
+    ExternalLayerTransferProperties,
 ]

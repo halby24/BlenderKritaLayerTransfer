@@ -12,11 +12,10 @@
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import bpy
-from bpy.types import Operator
 from .ui_panels import ui_classes
-from .operations.layer import layer_operation_classes
-from .operations.ucupaint import ucupaint_operation_classes
-from .properties import property_classes, KritaTransferProperties
+from .operator.layer import layer_operation_classes
+from .operator.ucupaint import ucupaint_operation_classes
+from .properties import property_classes, ExternalLayerTransferProperties
 import sys
 
 bl_info = {
@@ -31,6 +30,7 @@ bl_info = {
     "category": "Import-Export",
 }
 
+
 def get_debug_mode(context) -> bool:
     """デバッグモードの状態を取得するヘルパー関数"""
     try:
@@ -40,113 +40,11 @@ def get_debug_mode(context) -> bool:
         return False
 
 
-class KRITA_OT_import_layers(Operator):
-    """Kritaファイルからレイヤーをインポート"""
-    bl_idname = "krita.import_layers"
-    bl_label = "Import Layers from Krita"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def execute(self, context):
-        props = context.scene.krita_transfer_props
-
-        if not props.krita_file_path:
-            self.report({'ERROR'}, "Kritaファイルのパスを指定してください")
-            return {'CANCELLED'}
-
-        # TODO: Kritaファイルからレイヤーをインポートする処理を実装
-        self.report({'INFO'}, f"インポート処理を開始: {props.krita_file_path}")
-
-        return {'FINISHED'}
-
-
-class KRITA_OT_export_layers(Operator):
-    """Blenderからレイヤーをエクスポート"""
-    bl_idname = "krita.export_layers"
-    bl_label = "Export Layers to Krita"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def execute(self, context):
-        props = context.scene.krita_transfer_props
-
-        # TODO: Blenderのレイヤーをエクスポートする処理を実装
-        self.report({'INFO'}, f"エクスポート処理を開始 (形式: {props.export_format})")
-
-        return {'FINISHED'}
-
-
-class KRITA_OT_sync_layers(Operator):
-    """レイヤーを同期"""
-    bl_idname = "krita.sync_layers"
-    bl_label = "Sync Layers"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def execute(self, context):
-        # TODO: 双方向同期処理を実装
-        self.report({'INFO'}, "レイヤーの同期を開始")
-
-        return {'FINISHED'}
-
-
-class KRITA_OT_test_connection(Operator):
-    """Kritaサーバーとの接続を確認"""
-    bl_idname = "krita.test_connection"
-    bl_label = "Test Connection"
-    bl_options = {'REGISTER'}
-
-    def execute(self, context):
-        props = context.scene.krita_transfer_props
-        preferences = context.preferences.addons[__name__].preferences
-
-        success, message, debug_info = test_connection(props.xmlrpc_host, props.xmlrpc_port)
-
-        # デバッグモードが有効な場合のみ詳細情報を表示
-        if preferences.debug_mode:
-            for info in debug_info:
-                self.report({'INFO'}, info)
-
-        if success:
-            self.report({'INFO'}, message)
-
-            # 利用可能なメソッドを確認（デバッグモード時）
-            if preferences.debug_mode:
-                try:
-                    client = create_client(props.xmlrpc_host, props.xmlrpc_port)
-                    if client.connect():
-                        try:
-                            methods = client.get_available_methods()
-                            self.report({'INFO'}, f"利用可能なメソッド数: {len(methods)}")
-                            # export_layer_to_pathがあるかチェック
-                            if 'export_layer_to_path' in methods:
-                                self.report({'INFO'}, "✓ export_layer_to_pathメソッドが利用可能")
-                            else:
-                                self.report({'WARNING'}, "✗ export_layer_to_pathメソッドが見つかりません")
-                                self.report({'INFO'}, "利用可能なメソッド:")
-                                for method in sorted(methods):
-                                    if not method.startswith('system.'):
-                                        self.report({'INFO'}, f"  - {method}")
-                        finally:
-                            client.disconnect()
-                except Exception as e:
-                    self.report({'WARNING'}, f"メソッド確認エラー: {str(e)}")
-        else:
-            self.report({'ERROR'}, message)
-
-        return {'FINISHED'}
-
-
 # 全オペレータークラスを統合
-layer_operator_classes = (
-    layer_operation_classes +
-    ucupaint_operation_classes
-)
+layer_operator_classes = layer_operation_classes + ucupaint_operation_classes
 
 # 登録用のクラスリスト
-classes = property_classes + [
-    KRITA_OT_import_layers,
-    KRITA_OT_export_layers,
-    KRITA_OT_sync_layers,
-    KRITA_OT_test_connection,
-] + layer_operator_classes + ui_classes
+classes = property_classes + layer_operator_classes + ui_classes
 
 
 def register():
@@ -159,7 +57,9 @@ def register():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     # プロパティグループをシーンに追加
-    bpy.types.Scene.krita_transfer_props = bpy.props.PointerProperty(type=KritaTransferProperties)
+    bpy.types.Scene.krita_transfer_props = bpy.props.PointerProperty(
+        type=ExternalLayerTransferProperties
+    )
 
     print("Blender Krita Layer Transfer: アドオンが有効化されました")
 

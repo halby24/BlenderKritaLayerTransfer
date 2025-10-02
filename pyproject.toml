@@ -7,4 +7,5 @@ requires-python = ">=3.13"
 dependencies = [
     "blender-stubs>=3.12.27",
     "fake-bpy-module>=20250919",
+    "openrpcclientgenerator>=0.49.0",
 ]

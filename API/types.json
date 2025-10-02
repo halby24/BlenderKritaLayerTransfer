@@ -1,0 +1,179 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "LayerNode": {
+      "type": "object",
+      "required": ["id", "name", "type"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "レイヤーの一意識別子"
+        },
+        "name": {
+          "type": "string",
+          "description": "レイヤー名"
+        },
+        "type": {
+          "$ref": "#/definitions/LayerType"
+        },
+        "visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "表示/非表示"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1,
+          "description": "不透明度（0.0-1.0）"
+        },
+        "blendMode": {
+          "$ref": "#/definitions/BlendMode"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LayerNode"
+          },
+          "description": "子レイヤーのリスト（グループレイヤーの場合）"
+        }
+      }
+    },
+    "LayerType": {
+      "type": "string",
+      "enum": [
+        "paint",
+        "group",
+        "fill"
+      ],
+      "description": "レイヤータイプ"
+    },
+    "BlendMode": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "soft_light",
+        "hard_light",
+        "color_dodge",
+        "color_burn",
+        "darken",
+        "lighten",
+        "add",
+        "subtract",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity",
+        "linear_dodge",
+        "linear_burn",
+        "linear_light",
+        "vivid_light",
+        "pin_light",
+        "hard_mix",
+        "pass_through"
+      ],
+      "default": "normal",
+      "description": "ブレンドモード"
+    },
+    "LayerImage": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "画像の幅（ピクセル）"
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "画像の高さ（ピクセル）"
+        }
+      }
+    },
+    "Vector2D": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    },
+    "Rectangle": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "左上X座標"
+        },
+        "y": {
+          "type": "number",
+          "description": "左上Y座標"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "description": "幅"
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0,
+          "description": "高さ"
+        }
+      }
+    },
+    "LayerMask": {
+      "type": "object",
+      "required": ["enabled", "type"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "マスクの有効/無効"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["transparency", "selection", "local_selection"],
+          "description": "マスクタイプ"
+        },
+        "linked": {
+          "type": "boolean",
+          "default": true,
+          "description": "レイヤーとのリンク"
+        },
+        "data": {
+          "$ref": "#/definitions/LayerImage"
+        }
+      }
+    },
+    "ErrorInfo": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "エラーコード"
+        },
+        "message": {
+          "type": "string",
+          "description": "エラーメッセージ"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "詳細情報"
+        }
+      }
+    }
+  }
+}

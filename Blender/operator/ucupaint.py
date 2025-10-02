@@ -14,10 +14,11 @@
 import bpy
 from bpy.types import Operator
 from typing import Any
+
 # from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
 from ..ucupaint_wrapper import get_ucupaint_importer
 from .layer import get_client
-from ..properties import KritaLayerItem
+from ..properties import ExternalLayerItem
 import os
 import tempfile
 import uuid
@@ -25,9 +26,10 @@ import uuid
 
 class KRITA_OT_import_group_layers(Operator):
     """選択したグループ以下の階層を一括でucupaintにインポート"""
+
     bl_idname = "krita.import_group_layers"
     bl_label = "Import Group Layers"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context: bpy.types.Context):
         props = context.scene.krita_transfer_props
@@ -36,26 +38,30 @@ class KRITA_OT_import_group_layers(Operator):
         self.ucupaint_importer = get_ucupaint_importer()
 
         # レイヤーが選択されているか確認
-        if props.selected_layer_index < 0 or props.selected_layer_index >= len(props.krita_layers):
-            self.report({'ERROR'}, "グループレイヤーが選択されていません")
-            return {'CANCELLED'}
+        if props.selected_layer_index < 0 or props.selected_layer_index >= len(
+            props.krita_layers
+        ):
+            self.report({"ERROR"}, "グループレイヤーが選択されていません")
+            return {"CANCELLED"}
 
         selected_layer = props.krita_layers[props.selected_layer_index]
 
         # グループレイヤーかチェック
-        if selected_layer.layer_type != 'grouplayer':
-            self.report({'ERROR'}, "選択されたレイヤーはグループレイヤーではありません")
-            return {'CANCELLED'}
+        if selected_layer.layer_type != "grouplayer":
+            self.report({"ERROR"}, "選択されたレイヤーはグループレイヤーではありません")
+            return {"CANCELLED"}
 
         # 既存レイヤーのクリーンアップ（常に実行）
         self._auto_cleanup_layers(props)
 
         # グループ以下のレイヤーを収集
-        group_layers: list[KritaLayerItem] = self._collect_group_children(props.krita_layers, selected_layer, props.selected_layer_index)
+        group_layers: list[ExternalLayerItem] = self._collect_group_children(
+            props.krita_layers, selected_layer, props.selected_layer_index
+        )
 
         if not group_layers:
-            self.report({'WARNING'}, "グループ内にペイントレイヤーが見つかりません")
-            return {'CANCELLED'}
+            self.report({"WARNING"}, "グループ内にペイントレイヤーが見つかりません")
+            return {"CANCELLED"}
 
         imported_count = self._import_layers(context, group_layers)
 
@@ -63,10 +69,15 @@ class KRITA_OT_import_group_layers(Operator):
         props.active_group_id = selected_layer.layer_id
         props.active_group_name = selected_layer.layer_name
 
-        print(f"📌 アクティブグループを更新: '{props.active_group_name}' (ID: {props.active_group_id})")
+        print(
+            f"📌 アクティブグループを更新: '{props.active_group_name}' (ID: {props.active_group_id})"
+        )
 
-        self.report({'INFO'}, f"グループ '{selected_layer.layer_name}' から {imported_count} 個のレイヤーをインポートしました")
-        return {'FINISHED'}
+        self.report(
+            {"INFO"},
+            f"グループ '{selected_layer.layer_name}' から {imported_count} 個のレイヤーをインポートしました",
+        )
+        return {"FINISHED"}
 
     def _auto_cleanup_layers(self, props):
         """ucupaintレイヤーの自動クリーンアップ"""
@@ -79,7 +90,12 @@ class KRITA_OT_import_group_layers(Operator):
 
         return cleanup_result
 
-    def _collect_group_children(self, all_layers: list[KritaLayerItem], group_layer: KritaLayerItem, group_index: int):
+    def _collect_group_children(
+        self,
+        all_layers: list[ExternalLayerItem],
+        group_layer: ExternalLayerItem,
+        group_index: int,
+    ):
         """フラットなリストからdepthを利用してグループの子レイヤーを抽出し、depthを正規化
 
         Args:
@@ -109,20 +125,24 @@ class KRITA_OT_import_group_layers(Operator):
         for layer in children:
             layer.depth = layer.depth - depth_offset
 
-        print(f"📁 グループ '{group_layer.layer_name}' (depth: {group_depth}) 下の全子レイヤー: {len(children)}個（depth正規化済み）")
+        print(
+            f"📁 グループ '{group_layer.layer_name}' (depth: {group_depth}) 下の全子レイヤー: {len(children)}個（depth正規化済み）"
+        )
         return children
 
-    def _import_layers(self, context: bpy.types.Context, layers: list[KritaLayerItem]):
+    def _import_layers(
+        self, context: bpy.types.Context, layers: list[ExternalLayerItem]
+    ):
         """平坦化されたレイヤー構造から直接ucupaintのレイヤー構造を構築"""
         expected_depth = 0
 
         for layer in layers:
             layer_index = None
 
-            if layer.layer_type == 'grouplayer':
+            if layer.layer_type == "grouplayer":
                 layer_index = self._create_group_layer(layer.layer_name)
                 expected_depth += 1
-            elif layer.layer_type == 'paintlayer':
+            elif layer.layer_type == "paintlayer":
                 layer_index = self._create_paint_layer(context, layer, layer.layer_name)
 
             # レイヤーが作成された場合、メタデータを設定
@@ -132,17 +152,19 @@ class KRITA_OT_import_group_layers(Operator):
 
                 # ノード形式でメタデータを作成
                 node = {
-                    'layer': layer,
-                    'path': layer.layer_name,
-                    'name': layer.layer_name
+                    "layer": layer,
+                    "path": layer.layer_name,
+                    "name": layer.layer_name,
                 }
 
                 # メタデータを埋め込み
                 self._embed_layer_metadata(created_layer_index, node)
-                print(f"📝 メタデータ設定完了: '{layer.layer_name}' (ID: {layer.layer_id})")
+                print(
+                    f"📝 メタデータ設定完了: '{layer.layer_name}' (ID: {layer.layer_id})"
+                )
 
             if layer.depth < expected_depth:
-                self.ucupaint_importer.move_layer(direction='UP', inout='OUT')
+                self.ucupaint_importer.move_layer(direction="UP", inout="OUT")
 
     def _embed_layer_metadata(self, layer_index: int, node: dict[str, Any]):
         """UCUPaintレイヤーにメタデータを埋め込み
@@ -155,15 +177,21 @@ class KRITA_OT_import_group_layers(Operator):
             str: 生成された参照ID
         """
         # Kritaレイヤー情報を収集
-        krita_layer = node.get('layer')
+        krita_layer = node.get("layer")
         reference_id = str(uuid.uuid4())
 
         # メタデータを設定
         if krita_layer:
-            self.ucupaint_importer.set_layer_metadata(layer_index, 'krita_layer_id', krita_layer.layer_id)
-            self.ucupaint_importer.set_layer_metadata(layer_index, 'krita_layer_path', node.get('path', ''))
+            self.ucupaint_importer.set_layer_metadata(
+                layer_index, "krita_layer_id", krita_layer.layer_id
+            )
+            self.ucupaint_importer.set_layer_metadata(
+                layer_index, "krita_layer_path", node.get("path", "")
+            )
 
-        self.ucupaint_importer.set_layer_metadata(layer_index, 'direct_reference_id', reference_id)
+        self.ucupaint_importer.set_layer_metadata(
+            layer_index, "direct_reference_id", reference_id
+        )
 
         print(f"💾 メタデータ埋め込み完了: インデックス {layer_index}")
         print(f"   参照ID: {reference_id[:8]}...")
@@ -182,9 +210,15 @@ class KRITA_OT_import_group_layers(Operator):
             dict: メタデータの辞書
         """
         metadata = {}
-        metadata['krita_layer_id'] = self.ucupaint_importer.get_layer_metadata(layer_index, 'krita_layer_id', '')
-        metadata['krita_layer_path'] = self.ucupaint_importer.get_layer_metadata(layer_index, 'krita_layer_path', '')
-        metadata['direct_reference_id'] = self.ucupaint_importer.get_layer_metadata(layer_index, 'direct_reference_id', '')
+        metadata["krita_layer_id"] = self.ucupaint_importer.get_layer_metadata(
+            layer_index, "krita_layer_id", ""
+        )
+        metadata["krita_layer_path"] = self.ucupaint_importer.get_layer_metadata(
+            layer_index, "krita_layer_path", ""
+        )
+        metadata["direct_reference_id"] = self.ucupaint_importer.get_layer_metadata(
+            layer_index, "direct_reference_id", ""
+        )
         return metadata
 
     def find_layer_by_krita_id(self, krita_layer_id: str) -> int:
@@ -196,7 +230,9 @@ class KRITA_OT_import_group_layers(Operator):
         Returns:
             int: レイヤーインデックス、見つからない場合は-1
         """
-        return self.ucupaint_importer.find_layer_by_metadata('krita_layer_id', krita_layer_id)
+        return self.ucupaint_importer.find_layer_by_metadata(
+            "krita_layer_id", krita_layer_id
+        )
 
     def _find_layer_by_reference_id(self, reference_id: str) -> int:
         """参照IDでUCUPaintレイヤーのインデックスを検索
@@ -208,7 +244,9 @@ class KRITA_OT_import_group_layers(Operator):
             int: レイヤーインデックス、見つからない場合は-1
         """
         print(f"      🔍 参照ID検索: {reference_id[:8]}...")
-        layer_index = self.ucupaint_importer.find_layer_by_metadata('direct_reference_id', reference_id)
+        layer_index = self.ucupaint_importer.find_layer_by_metadata(
+            "direct_reference_id", reference_id
+        )
 
         if layer_index >= 0:
             print(f"         ✅ マッチ: インデックス {layer_index}")
@@ -221,10 +259,12 @@ class KRITA_OT_import_group_layers(Operator):
         """Group Layerを作成（UCUPaint自然仕様使用）"""
         return self.ucupaint_importer.add_layer(
             name=layer_name,
-            layer_type='GROUP',
+            layer_type="GROUP",
         )
 
-    def _create_paint_layer(self, context: bpy.types.Context, layer_item: KritaLayerItem, layer_name: str):
+    def _create_paint_layer(
+        self, context: bpy.types.Context, layer_item: ExternalLayerItem, layer_name: str
+    ):
         """Paint Layerを作成（UCUPaint自然仕様使用）"""
         # 画像ファイルから直接レイヤー作成
         image_path = self._get_layer_image_path(context, layer_item)
@@ -232,17 +272,12 @@ class KRITA_OT_import_group_layers(Operator):
             print(f"⚠️ 画像パス取得失敗: '{layer_name}' - 空のレイヤーを作成します")
             # 画像なしでレイヤーを作成（UCUPaintがアクティブレイヤーに基づいて自動配置）
             layer_index = self.ucupaint_importer.add_layer(
-                name=layer_name,
-                layer_type='IMAGE',
-                blend_mode='MIX'
+                name=layer_name, layer_type="IMAGE", blend_mode="MIX"
             )
         else:
             # ファイルから画像レイヤーを作成
             layer_index = self.ucupaint_importer.add_layer(
-                name=layer_name,
-                source='file',
-                source_data=image_path,
-                blend_mode='MIX'
+                name=layer_name, source="file", source_data=image_path, blend_mode="MIX"
             )
 
             if layer_index == None:
@@ -251,14 +286,16 @@ class KRITA_OT_import_group_layers(Operator):
             # 作成されたレイヤーの画像にKritaレイヤーIDを設定（統一インターフェイス使用）
             image = self.ucupaint_importer.get_layer_image(layer_index)
             if image:
-                image['krita_layer_id'] = layer_item.layer_id
-                image['krita_layer_path'] = layer_item.layer_name
+                image["krita_layer_id"] = layer_item.layer_id
+                image["krita_layer_path"] = layer_item.layer_name
             else:
                 raise RuntimeError(f"レイヤー '{layer_name}' の画像が見つかりません")
 
         return layer_index
 
-    def _get_layer_image_path(self, context: bpy.types.Context, layer_item: KritaLayerItem):
+    def _get_layer_image_path(
+        self, context: bpy.types.Context, layer_item: ExternalLayerItem
+    ):
         """Kritaからレイヤー画像のファイルパスを取得"""
         try:
             client = get_client(context)
@@ -279,8 +316,13 @@ class KRITA_OT_import_group_layers(Operator):
 
             # "Layer has no bounds" エラーの場合は特別な処理
             if "Layer has no bounds" in error_msg:
-                print(f"⚠️  レイヤー '{layer_item.layer_name}' は空のレイヤーです（描画内容なし）")
-                self.report({'INFO'}, f"レイヤー '{layer_item.layer_name}' は空のため、スキップしました")
+                print(
+                    f"⚠️  レイヤー '{layer_item.layer_name}' は空のレイヤーです（描画内容なし）"
+                )
+                self.report(
+                    {"INFO"},
+                    f"レイヤー '{layer_item.layer_name}' は空のため、スキップしました",
+                )
 
             return None
 
@@ -292,7 +334,9 @@ class KritaExportHelper:
     def export_image_to_krita(client, image, layer_name: str, krita_layer_id: str):
         """単一画像をKritaに送信"""
         try:
-            print(f"📤 Kritaに画像送信中: '{layer_name}' -> レイヤーID {krita_layer_id}")
+            print(
+                f"📤 Kritaに画像送信中: '{layer_name}' -> レイヤーID {krita_layer_id}"
+            )
 
             # 画像を一時ファイルとして保存
             temp_path = KritaExportHelper.save_image_to_temp(image)
@@ -327,7 +371,9 @@ class KritaExportHelper:
         try:
             # 一時ディレクトリに保存
             temp_dir = tempfile.gettempdir()
-            safe_name = "".join(c for c in image.name if c.isalnum() or c in (' ', '_', '-')).rstrip()
+            safe_name = "".join(
+                c for c in image.name if c.isalnum() or c in (" ", "_", "-")
+            ).rstrip()
             temp_filename = f"blender_export_{safe_name}_{hash(image.name) % 10000}.png"
             temp_path = os.path.join(temp_dir, temp_filename)
 
@@ -345,11 +391,13 @@ class KritaExportHelper:
             print(f"❌ 一時ファイル保存エラー: {str(e)}")
             return None
 
+
 class KRITA_OT_export_active_layer(Operator):
     """アクティブなucupaintレイヤーの画像をKritaに送信"""
+
     bl_idname = "krita.export_active_layer"
     bl_label = "Export Active Layer to Krita"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         print(f"🚀 アクティブレイヤーをKritaに送信開始")
@@ -361,45 +409,60 @@ class KRITA_OT_export_active_layer(Operator):
             active_layer_image = ucupaint_importer.get_active_layer_image()
 
             if not active_layer_image:
-                self.report({'WARNING'}, "アクティブなレイヤーまたは画像が見つかりません")
-                return {'CANCELLED'}
+                self.report(
+                    {"WARNING"}, "アクティブなレイヤーまたは画像が見つかりません"
+                )
+                return {"CANCELLED"}
 
             layer_index, layer_name, image = active_layer_image
 
             # KritaレイヤーIDが設定されているかチェック
-            krita_layer_id = image.get('krita_layer_id') if hasattr(image, 'get') else None
+            krita_layer_id = (
+                image.get("krita_layer_id") if hasattr(image, "get") else None
+            )
 
             if not krita_layer_id:
-                self.report({'WARNING'}, f"レイヤー '{layer_name}' にKritaレイヤーIDが設定されていません")
-                return {'CANCELLED'}
+                self.report(
+                    {"WARNING"},
+                    f"レイヤー '{layer_name}' にKritaレイヤーIDが設定されていません",
+                )
+                return {"CANCELLED"}
 
             # Kritaサーバーに接続
             client = get_client(context)
             if not client.connect():
-                self.report({'ERROR'}, "Kritaサーバーに接続できませんでした")
-                return {'CANCELLED'}
+                self.report({"ERROR"}, "Kritaサーバーに接続できませんでした")
+                return {"CANCELLED"}
 
             try:
-                if KritaExportHelper.export_image_to_krita(client, image, layer_name, krita_layer_id):
-                    self.report({'INFO'}, f"レイヤー '{layer_name}' をKritaに送信しました")
-                    return {'FINISHED'}
+                if KritaExportHelper.export_image_to_krita(
+                    client, image, layer_name, krita_layer_id
+                ):
+                    self.report(
+                        {"INFO"}, f"レイヤー '{layer_name}' をKritaに送信しました"
+                    )
+                    return {"FINISHED"}
                 else:
-                    self.report({'ERROR'}, f"レイヤー '{layer_name}' の送信に失敗しました")
-                    return {'CANCELLED'}
+                    self.report(
+                        {"ERROR"}, f"レイヤー '{layer_name}' の送信に失敗しました"
+                    )
+                    return {"CANCELLED"}
 
             finally:
                 client.disconnect()
 
         except Exception as e:
             print(f"❌ アクティブレイヤー送信エラー: {str(e)}")
-            self.report({'ERROR'}, f"送信処理エラー: {str(e)}")
-            return {'CANCELLED'}
+            self.report({"ERROR"}, f"送信処理エラー: {str(e)}")
+            return {"CANCELLED"}
+
 
 class KRITA_OT_export_active_group(Operator):
     """ucupaintのimage layerの画像をKritaに送信"""
+
     bl_idname = "krita.export_active_group"
     bl_label = "Export UCUPaint Images to Krita"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         props = context.scene.krita_transfer_props
@@ -414,16 +477,16 @@ class KRITA_OT_export_active_group(Operator):
             ucupaint_images = ucupaint_importer.collect_all_layer_images()
 
             if not ucupaint_images:
-                self.report({'WARNING'}, "UCUPaintに画像レイヤーが見つかりません")
-                return {'CANCELLED'}
+                self.report({"WARNING"}, "UCUPaintに画像レイヤーが見つかりません")
+                return {"CANCELLED"}
 
             print(f"📋 送信対象画像数: {len(ucupaint_images)}")
 
             # Kritaサーバーに接続
             client = get_client(context)
             if not client.connect():
-                self.report({'ERROR'}, "Kritaサーバーに接続できませんでした")
-                return {'CANCELLED'}
+                self.report({"ERROR"}, "Kritaサーバーに接続できませんでした")
+                return {"CANCELLED"}
 
             try:
                 success_count = 0
@@ -432,7 +495,9 @@ class KRITA_OT_export_active_group(Operator):
 
                 for layer_index, layer_name, image in ucupaint_images:
                     # KritaレイヤーIDが設定されているかチェック
-                    krita_layer_id = image.get('krita_layer_id') if hasattr(image, 'get') else None
+                    krita_layer_id = (
+                        image.get("krita_layer_id") if hasattr(image, "get") else None
+                    )
 
                     if not krita_layer_id:
                         skip_count += 1
@@ -440,7 +505,9 @@ class KRITA_OT_export_active_group(Operator):
                         continue
 
                     try:
-                        if KritaExportHelper.export_image_to_krita(client, image, layer_name, krita_layer_id):
+                        if KritaExportHelper.export_image_to_krita(
+                            client, image, layer_name, krita_layer_id
+                        ):
                             success_count += 1
                             print(f"✅ 送信成功: '{layer_name}'")
                         else:
@@ -452,21 +519,30 @@ class KRITA_OT_export_active_group(Operator):
 
                 # 結果レポート
                 if success_count > 0:
-                    self.report({'INFO'}, f"画像送信完了: 成功 {success_count}件, 失敗 {fail_count}件, スキップ {skip_count}件")
+                    self.report(
+                        {"INFO"},
+                        f"画像送信完了: 成功 {success_count}件, 失敗 {fail_count}件, スキップ {skip_count}件",
+                    )
                 elif skip_count > 0:
-                    self.report({'WARNING'}, f"Krita連携画像が見つかりません (スキップ {skip_count}件)")
+                    self.report(
+                        {"WARNING"},
+                        f"Krita連携画像が見つかりません (スキップ {skip_count}件)",
+                    )
                 else:
-                    self.report({'WARNING'}, f"すべての画像送信に失敗しました (失敗 {fail_count}件)")
+                    self.report(
+                        {"WARNING"},
+                        f"すべての画像送信に失敗しました (失敗 {fail_count}件)",
+                    )
 
-                return {'FINISHED'}
+                return {"FINISHED"}
 
             finally:
                 client.disconnect()
 
         except Exception as e:
             print(f"❌ 画像送信エラー: {str(e)}")
-            self.report({'ERROR'}, f"送信処理エラー: {str(e)}")
-            return {'CANCELLED'}
+            self.report({"ERROR"}, f"送信処理エラー: {str(e)}")
+            return {"CANCELLED"}
 
 
 # エクスポート用のクラスリスト
