@@ -13,9 +13,9 @@
 
 import bpy
 from bpy.types import Operator
-from .krita_xmlrpc_client import KritaXMLRPCClient, KritaServerError, KritaConnectionError
 from .ui_panels import ui_classes
-from .layer_operators import layer_operator_classes
+from .operations.layer import layer_operation_classes
+from .operations.ucupaint import ucupaint_operation_classes
 from .properties import property_classes, KritaTransferProperties
 import sys
 
@@ -30,60 +30,6 @@ bl_info = {
     "doc_url": "",
     "category": "Import-Export",
 }
-
-
-def create_client(host: str, port: int) -> KritaXMLRPCClient:
-    """一時的なKritaクライアントを作成"""
-    return KritaXMLRPCClient(host=host, port=port)
-
-
-def test_connection(host: str, port: int) -> tuple[bool, str, list]:
-    """
-    Kritaサーバーへの接続テスト
-
-    Returns:
-        tuple[bool, str, list]: (成功フラグ, メッセージ, デバッグ情報リスト)
-    """
-    import time
-    start_time = time.time()
-    debug_info = []
-
-    try:
-        debug_info.append(f"[接続テスト開始] {host}:{port}への接続を確認...")
-
-        # クライアント作成
-        client_start = time.time()
-        client = create_client(host=host, port=port)
-        client_end = time.time()
-        debug_info.append(f"  - クライアント作成: {client_end - client_start:.3f}秒")
-
-        # 接続テスト
-        connect_start = time.time()
-        client_debug = []
-        if client.connect(client_debug):
-            connect_end = time.time()
-            debug_info.extend(client_debug)
-            debug_info.append(f"  - 接続テスト: {connect_end - connect_start:.3f}秒")
-
-            # 接続後すぐに切断
-            client.disconnect()
-
-            total_time = time.time() - start_time
-            debug_info.append(f"[接続テスト完了] 合計時間: {total_time:.3f}秒")
-            return True, f"Kritaサーバーに接続できました ({host}:{port})", debug_info
-        else:
-            debug_info.extend(client_debug)
-            total_time = time.time() - start_time
-            debug_info.append(f"[接続テスト失敗] 合計時間: {total_time:.3f}秒")
-            return False, "Kritaサーバーに接続できませんでした", debug_info
-    except KritaConnectionError as e:
-        total_time = time.time() - start_time
-        debug_info.append(f"[接続エラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
-        return False, f"接続エラー: {str(e)}", debug_info
-    except Exception as e:
-        total_time = time.time() - start_time
-        debug_info.append(f"[予期しないエラー] 合計時間: {total_time:.3f}秒 - {str(e)}")
-        return False, f"予期しないエラー: {str(e)}", debug_info
 
 def get_debug_mode(context) -> bool:
     """デバッグモードの状態を取得するヘルパー関数"""
@@ -187,6 +133,12 @@ class KRITA_OT_test_connection(Operator):
 
         return {'FINISHED'}
 
+
+# 全オペレータークラスを統合
+layer_operator_classes = (
+    layer_operation_classes +
+    ucupaint_operation_classes
+)
 
 # 登録用のクラスリスト
 classes = property_classes + [

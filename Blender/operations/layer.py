@@ -13,24 +13,26 @@
 
 import bpy
 from bpy.props import IntProperty
-from bpy.types import Operator
-from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
-from .debug_helpers import writeln
+from bpy.types import Operator, Context
+from ..krita_rpc_client import KritaServerError, KritaConnectionError
 import os
-from .properties import KritaLayerItem
+from ..properties import KritaLayerItem
+import time
 
+def writeln(text: str):
+    print(text)
 
-def get_client(context):
+def get_client(context: Context):
     """一時的なKritaクライアントを作成"""
     props = context.scene.krita_transfer_props
-    from . import create_client
+    from .. import create_client
     return create_client(props.xmlrpc_host, props.xmlrpc_port)
 
 
-def get_debug_mode(context) -> bool:
+def get_debug_mode(context: Context) -> bool:
     """デバッグモードの状態を取得するヘルパー関数"""
     # __init__.pyからヘルパー関数をインポート
-    from . import get_debug_mode as _get_debug_mode
+    from .. import get_debug_mode as _get_debug_mode
     return _get_debug_mode(context)
 
 
@@ -140,7 +142,7 @@ def _convert_layer_data(layers_list, krita_layers_collection):
     return total_count
 
 
-def update_layer_data(context):
+def update_layer_data(context: Context):
     """
     Kritaからレイヤー情報を取得してプロパティを更新
 
@@ -349,7 +351,6 @@ class KRITA_OT_layer_to_image(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        import time
         start_time = time.time()
 
         props = context.scene.krita_transfer_props
@@ -474,8 +475,7 @@ class KRITA_OT_image_to_layer(Operator):
     bl_label = "Transfer Image to Layer"
     bl_options = {'REGISTER', 'UNDO'}
 
-    def execute(self, context):
-        import time
+    def execute(self, context: Context):
         start_time = time.time()
 
         props = context.scene.krita_transfer_props
@@ -576,7 +576,7 @@ class KRITA_OT_select_layer(Operator):
 
     layer_index: IntProperty()
 
-    def execute(self, context):
+    def execute(self, context: Context):
         props = context.scene.krita_transfer_props
 
         if props.selected_layer_index == self.layer_index:
@@ -600,7 +600,7 @@ class KRITA_OT_preview_image(Operator):
     bl_label = "Preview Image"
     bl_options = {'REGISTER'}
 
-    def execute(self, context):
+    def execute(self, context: Context):
         props = context.scene.krita_transfer_props
 
         # レイヤーが選択されているか確認

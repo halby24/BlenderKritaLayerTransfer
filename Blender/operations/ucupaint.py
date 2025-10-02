@@ -15,13 +15,11 @@ import bpy
 from bpy.types import Operator
 from typing import Any
 # from .krita_xmlrpc_client import KritaServerError, KritaConnectionError
-from .external_addon_utils import get_ucupaint_importer
-from .layer_operations import get_client
-from .properties import KritaLayerItem
+from ..ucupaint_wrapper import get_ucupaint_importer
+from .layer import get_client
+from ..properties import KritaLayerItem
 import os
 import tempfile
-import json
-import time
 import uuid
 
 
