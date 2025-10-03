@@ -59,6 +59,7 @@ dependencies = [
     { name = "fake-bpy-module" },
     { name = "openrpcclientgenerator" },
     { name = "tabella" },
+    { name = "uvicorn" },
     { name = "websockets" },
 ]
 
@@ -68,6 +69,7 @@ requires-dist = [
     { name = "fake-bpy-module", specifier = ">=20250919" },
     { name = "openrpcclientgenerator", specifier = ">=0.49.0" },
     { name = "tabella", specifier = ">=2.3.26" },
+    { name = "uvicorn", specifier = ">=0.32.1" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
 
