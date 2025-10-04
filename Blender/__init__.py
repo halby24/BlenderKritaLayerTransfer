@@ -17,21 +17,6 @@ from bpy.types import Context
 import sys
 import os
 
-# if bpy.app.debug:
-#     debug_lib_path = os.getenv('DEBUG_LIB_PATH')
-#     print(f"DEBUG: debug_lib_path={debug_lib_path}")
-#     if debug_lib_path:
-#         for path in debug_lib_path.split(';'):
-#             if path.strip() and path.strip() not in sys.path:
-#                 sys.path.insert(0, path.strip())
-#                 print(f"DEBUG: Added to sys.path: {path.strip()}")
-
-
-# print("=== PYTHONPATH DEBUG ===")
-# for i, path in enumerate(sys.path):
-#     print(f"  [{i}] {path}")
-# print("========================")
-
 from .ui_panels import ui_classes
 # from .operator.layer import layer_operation_classes
 # from .operator.ucupaint import ucupaint_operation_classes

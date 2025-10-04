@@ -11,8 +11,7 @@ import os
 from pathlib import Path
 import asyncio
 import logging
-from typing import Type, Optional, Any, Callable
-import signal
+from typing import Optional, Callable
 import threading
 
 # APIディレクトリのパスを追加
@@ -35,91 +34,54 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-class GrpcServer:
-    """汎用gRPCサーバー"""
+# グローバル変数でサーバー状態を管理
+_server_thread: Optional[threading.Thread] = None
+_server_loop: Optional[asyncio.AbstractEventLoop] = None
+_grpc_server: Optional[grpclib.server.Server] = None
+_shutdown_event: Optional[asyncio.Event] = None
 
-    def __init__(self, service_impl: BlenderBase, host: str = '0.0.0.0', port: int = 50051):
-        """サーバー初期化
 
-        Args:
-            service_impl: BlenderBaseの派生クラスのインスタンス
-            host: バインドするホスト
-            port: バインドするポート
-        """
-        self.service_impl = service_impl
-        self.host = host
-        self.port = port
-        self.server = None
-        self._shutdown_event = asyncio.Event()
-
-    async def start(self) -> None:
-        """サーバーを開始"""
-        self.server = grpclib.server.Server([self.service_impl])
-
-        # シグナルハンドラーを設定
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, self._signal_handler)
-
-        # サーバーを開始
-        await self.server.start(self.host, self.port)
-        logger.info(f"gRPCサーバーが開始されました: {self.host}:{self.port}")
-
-        # 終了まで待機
-        await self._shutdown_event.wait()
-
-    async def stop(self) -> None:
-        """サーバーを停止"""
-        if self.server:
-            self.server.close()
-            await self.server.wait_closed()
+def _run_server_thread(service_impl: BlenderBase, host: str, port: int, ready_event: threading.Event) -> None:
+    """サーバー実行スレッド内部実装"""
+    global _server_loop, _grpc_server, _shutdown_event
+    
+    try:
+        # 新しいイベントループを作成
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        _server_loop = loop
+        
+        async def run_grpc_server():
+            global _grpc_server, _shutdown_event
+            
+            _grpc_server = grpclib.server.Server([service_impl])
+            _shutdown_event = asyncio.Event()
+            
+            # サーバーを開始
+            await _grpc_server.start(host, port)
+            logger.info(f"gRPCサーバーが開始されました: {host}:{port}")
+            
+            # 準備完了を通知
+            ready_event.set()
+            
+            # 終了まで待機
+            await _shutdown_event.wait()
+            
+            # サーバーを停止
+            _grpc_server.close()
+            await _grpc_server.wait_closed()
             logger.info("gRPCサーバーが停止されました")
-
-    def _signal_handler(self, signum, frame):
-        """シグナルハンドラー"""
-        logger.info(f"シグナル {signum} を受信しました。サーバーを停止中...")
-        self._shutdown_event.set()
-
-
-
-# グローバル変数でサーバーハンドルを管理
-_server_handle: Optional["_ServerHandle"] = None
-
-
-class _ServerHandle:
-    """内部用サーバーハンドル"""
-
-    def __init__(self, server: GrpcServer, thread: threading.Thread, loop: asyncio.AbstractEventLoop):
-        """
-        Args:
-            server: GrpcServerインスタンス
-            thread: サーバー実行スレッド
-            loop: イベントループ
-        """
-        self.server = server
-        self.thread = thread
-        self.loop = loop
-        self._stopped = False
-
-    def stop(self) -> None:
-        """サーバーを停止"""
-        if not self._stopped:
-            self._stopped = True
-            # イベントループ内でshutdown_eventを設定
-            asyncio.run_coroutine_threadsafe(
-                self._stop_server(),
-                self.loop
-            ).result()
-            # スレッドの終了を待つ
-            self.thread.join(timeout=5.0)
-            logger.info("サーバースレッドが停止しました")
-
-    async def _stop_server(self) -> None:
-        """サーバー停止の内部実装"""
-        await self.server.stop()
-
-    def is_alive(self) -> bool:
-        """サーバーが稼働中か確認"""
-        return self.thread.is_alive() and not self._stopped
+        
+        # サーバーを実行
+        loop.run_until_complete(run_grpc_server())
+        
+    except Exception as e:
+        logger.error(f"サーバースレッドでエラー: {e}")
+        ready_event.set()  # エラーでも通知して無限待機を防ぐ
+    finally:
+        if _server_loop:
+            _server_loop.close()
+            _server_loop = None
 
 
 def start_server(
@@ -134,66 +96,39 @@ def start_server(
         service_impl: BlenderBaseの派生クラスのインスタンス
         host: バインドするホスト
         port: バインドするポート
-        on_state_change: 状態変化時に呼ばれるコールバック（引数: is_running）
+        on_exit: 終了時に呼ばれるコールバック（未使用、互換性のため保持）
 
     Returns:
         bool: 起動成功時True
     """
-    global _server_handle
-
+    global _server_thread
+    
     # 既に起動している場合
-    if _server_handle and _server_handle.is_alive():
+    if is_server_running():
         logger.warning("サーバーは既に起動しています")
         return False
-
-    server = GrpcServer(service_impl, host, port)
-    loop = None
+    
     ready_event = threading.Event()
-
-    def run_server():
-        nonlocal loop
-        try:
-            # 新しいイベントループを作成
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-
-            # サーバー開始タスクを作成
-            async def start_and_signal():
-                server.host = host
-                server.port = port
-                await server.start()
-                logger.info(f"スレッド内でgRPCサーバーが開始されました: {host}:{port}")
-                ready_event.set()  # サーバー起動完了を通知
-
-            # サーバーを初期化
-            server.server = grpclib.server.Server([service_impl])
-
-            # サーバーを実行
-            loop.run_until_complete(start_and_signal())
-        except Exception as e:
-            logger.error(f"サーバースレッドでエラー: {e}")
-        finally:
-            if loop is not None:
-                loop.close()
-            if on_exit:
-                on_exit()
-
+    
     # スレッドを作成・開始
-    thread = threading.Thread(target=run_server, daemon=True)
-    thread.start()
-
+    _server_thread = threading.Thread(
+        target=_run_server_thread,
+        args=(service_impl, host, port, ready_event),
+        daemon=True
+    )
+    _server_thread.start()
+    
     # サーバー起動を待つ
-    if not ready_event.wait(timeout=5.0):
+    if not ready_event.wait(timeout=10.0):
         logger.error("サーバーの起動がタイムアウトしました")
-        if on_exit:
-            on_exit()
         return False
-
-    # ハンドルを保存
-    if loop is not None:
-        _server_handle = _ServerHandle(server, thread, loop)
-        return True
-    return False
+    
+    # サーバーが正常に起動したかチェック
+    if not is_server_running():
+        logger.error("サーバーの起動に失敗しました")
+        return False
+    
+    return True
 
 
 def stop_server() -> bool:
@@ -202,20 +137,37 @@ def stop_server() -> bool:
     Returns:
         bool: 停止成功時True
     """
-    global _server_handle
-
-    if not _server_handle:
+    global _server_thread, _server_loop, _grpc_server, _shutdown_event
+    
+    if not is_server_running():
         logger.warning("起動しているサーバーがありません")
         return False
-
-    if not _server_handle.is_alive():
-        logger.warning("サーバーは既に停止しています")
-        _server_handle = None
+    
+    try:
+        # シャットダウンイベントをセット
+        if _shutdown_event and _server_loop:
+            future = asyncio.run_coroutine_threadsafe(_shutdown_event.set(), _server_loop)
+            future.result(timeout=5.0)
+        
+        # スレッドの終了を待つ
+        if _server_thread:
+            _server_thread.join(timeout=5.0)
+            if _server_thread.is_alive():
+                logger.warning("サーバースレッドの停止がタイムアウトしました")
+                return False
+        
+        logger.info("サーバーが正常に停止されました")
+        return True
+        
+    except Exception as e:
+        logger.error(f"サーバー停止中にエラー: {e}")
         return False
-
-    _server_handle.stop()
-    _server_handle = None
-    return True
+    finally:
+        # グローバル変数をクリア
+        _server_thread = None
+        _server_loop = None
+        _grpc_server = None
+        _shutdown_event = None
 
 
 def is_server_running() -> bool:
@@ -224,40 +176,5 @@ def is_server_running() -> bool:
     Returns:
         bool: 起動中の場合True
     """
-    global _server_handle
-    return _server_handle is not None and _server_handle.is_alive()
-
-
-# # 使用例・テスト用の実装
-# class TestBlenderService(BlenderBase):
-#     """テスト用のBlenderサービス実装"""
-
-#     async def set_directory(self, request) -> "SetDirectoryResponse":
-#         """ディレクトリ設定のテスト実装"""
-#         from layer_transfer import SetDirectoryResponse
-
-#         logger.info(f"テスト: ディレクトリ設定要求 - {request.directory}")
-
-#         # 簡単なバリデーション
-#         if not request.directory:
-#             return SetDirectoryResponse(success=False)
-
-#         return SetDirectoryResponse(success=True)
-
-#     async def push_structure(self, request) -> "PushStructureResponse":
-#         """レイヤー構造プッシュのテスト実装"""
-#         from layer_transfer import PushStructureResponse, ErrorInfo
-
-#         logger.info(f"テスト: レイヤー構造受信 - {len(request.structure)}個のレイヤー")
-
-#         # レイヤー情報をログ出力
-#         for layer in request.structure:
-#             logger.info(f"  - レイヤー: {layer.name} (ID: {layer.id})")
-
-#         return PushStructureResponse(
-#             success=True,
-#             received_layer_count=len(request.structure),
-#             operations=[],  # 実際の処理結果を返す
-#             errors=[]
-#         )
-
+    global _server_thread
+    return _server_thread is not None and _server_thread.is_alive()
