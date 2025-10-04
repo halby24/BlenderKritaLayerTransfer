@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package layer_transfer;
+
+import "layer_types.proto";
+
+// Blender RPC Service
+service BlenderService {
+  // 画像ディレクトリを設定
+  rpc SetDirectory(SetDirectoryRequest) returns (SetDirectoryResponse);
+  
+  // レイヤー構造全体を取得
+  rpc PullStructure(PullStructureRequest) returns (PullStructureResponse);
+}
+
+// SetDirectory リクエスト
+message SetDirectoryRequest {
+  string directory = 1; // 設定するディレクトリパス
+}
+
+// SetDirectory レスポンス
+message SetDirectoryResponse {
+  bool success = 1; // 設定結果
+}
+
+// レイヤー構造取得オプション
+message PullOptions {
+  bool include_image_data = 1;     // 画像データを含めるか（デフォルト: false）
+  repeated string layer_ids = 2;   // 特定のレイヤーのみ取得（省略時は全レイヤー）
+}
+
+// PullStructure リクエスト
+message PullStructureRequest {
+  PullOptions options = 1; // 取得オプション（オプション）
+}
+
+// PullStructure レスポンス
+message PullStructureResponse {
+  repeated LayerNode layers = 1; // レイヤーノードの配列
+}

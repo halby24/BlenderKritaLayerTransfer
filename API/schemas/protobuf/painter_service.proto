@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package layer_transfer;
+
+import "layer_types.proto";
+
+// Painter RPC Service
+service PainterService {
+  // 画像ディレクトリを設定
+  rpc SetDirectory(SetDirectoryRequest) returns (SetDirectoryResponse);
+  
+  // レイヤー構造全体を送信
+  rpc PushStructure(PushStructureRequest) returns (PushStructureResponse);
+}
+
+// SetDirectory リクエスト
+message SetDirectoryRequest {
+  string directory = 1; // 設定するディレクトリパス
+}
+
+// SetDirectory レスポンス
+message SetDirectoryResponse {
+  bool success = 1; // 設定結果
+}
+
+// レイヤー構造送信オプション
+message PushOptions {
+  bool include_image_data = 1;    // 画像データを含めるか（デフォルト: false）
+  int32 compression_level = 2;    // 圧縮レベル（0:無圧縮, 9:最大圧縮、デフォルト: 6）
+  SyncMode sync_mode = 3;         // 同期モード（デフォルト: merge）
+}
+
+// PushStructure リクエスト
+message PushStructureRequest {
+  repeated LayerNode structure = 1; // 送信するレイヤー構造
+  PushOptions options = 2;          // 送信オプション（オプション）
+}
+
+// PushStructure レスポンス
+message PushStructureResponse {
+  bool success = 1;                     // 送信結果
+  int32 received_layer_count = 2;       // 受信したレイヤー数
+  repeated LayerNode operations = 3;    // 実行された操作リスト
+  repeated ErrorInfo errors = 4;        // エラー情報
+}
