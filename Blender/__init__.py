@@ -11,12 +11,32 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+
 import bpy
-from .ui_panels import ui_classes
-from .operator.layer import layer_operation_classes
-from .operator.ucupaint import ucupaint_operation_classes
-from .properties import property_classes, ExternalLayerTransferProperties
+from bpy.types import Context
 import sys
+import os
+
+# if bpy.app.debug:
+#     debug_lib_path = os.getenv('DEBUG_LIB_PATH')
+#     print(f"DEBUG: debug_lib_path={debug_lib_path}")
+#     if debug_lib_path:
+#         for path in debug_lib_path.split(';'):
+#             if path.strip() and path.strip() not in sys.path:
+#                 sys.path.insert(0, path.strip())
+#                 print(f"DEBUG: Added to sys.path: {path.strip()}")
+
+
+# print("=== PYTHONPATH DEBUG ===")
+# for i, path in enumerate(sys.path):
+#     print(f"  [{i}] {path}")
+# print("========================")
+
+from .ui_panels import ui_classes
+# from .operator.layer import layer_operation_classes
+# from .operator.ucupaint import ucupaint_operation_classes
+from .properties import property_classes, AddonProperties
+from .operators import operator_classes
 
 bl_info = {
     "name": "Blender Krita Layer Transfer",
@@ -30,21 +50,8 @@ bl_info = {
     "category": "Import-Export",
 }
 
-
-def get_debug_mode(context) -> bool:
-    """デバッグモードの状態を取得するヘルパー関数"""
-    try:
-        preferences = context.preferences.addons[__name__].preferences
-        return preferences.debug_mode if preferences else False
-    except:
-        return False
-
-
-# 全オペレータークラスを統合
-layer_operator_classes = layer_operation_classes + ucupaint_operation_classes
-
 # 登録用のクラスリスト
-classes = property_classes + layer_operator_classes + ui_classes
+classes = property_classes + ui_classes + operator_classes
 
 
 def register():
@@ -57,8 +64,8 @@ def register():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     # プロパティグループをシーンに追加
-    bpy.types.Scene.krita_transfer_props = bpy.props.PointerProperty(
-        type=ExternalLayerTransferProperties
+    bpy.types.Scene.layer_transfer_props = bpy.props.PointerProperty(
+        type=AddonProperties
     )
 
     print("Blender Krita Layer Transfer: アドオンが有効化されました")
@@ -66,11 +73,12 @@ def register():
 
 def unregister():
     """アドオンの登録を解除"""
+
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
 
     # プロパティグループを削除
-    del bpy.types.Scene.krita_transfer_props
+    del bpy.types.Scene.layer_transfer_props
 
     print("Blender Krita Layer Transfer: アドオンが無効化されました")
 

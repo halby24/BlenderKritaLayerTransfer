@@ -24,27 +24,23 @@ from bpy.props import (
     PointerProperty,
 )
 from bpy.types import PropertyGroup, AddonPreferences
+import bpy
 
 
-class PreferencesProperties(AddonPreferences):
-    """アドオンのPreferences設定"""
+class ImageItem(PropertyGroup):
+    """Imageポインタを保持するプロパティグループ"""
 
-    bl_idname = __package__
-
-    debug_mode: BoolProperty(
-        name="Debug Mode",
-        description="デバッグ情報を表示（接続時の詳細な時間計測など）",
-        default=False,
+    id: StringProperty(
+        name="ID",
+        description="画像の識別子",
+        default=""
     )
 
-    def draw(self, context):
-        layout = self.layout
-        layout.prop(self, "debug_mode")
-
-        if self.debug_mode:
-            layout.label(
-                text="デバッグモード有効: 詳細な接続情報が表示されます", icon="INFO"
-            )
+    image: PointerProperty(
+        type=bpy.types.Image,
+        name="Image",
+        description="Blenderイメージデータ"
+    )
 
 
 class RpcProperties(PropertyGroup):
@@ -62,35 +58,41 @@ class RpcProperties(PropertyGroup):
         max=65535,
     )
 
-    is_connected: BoolProperty(
-        name="Is Connected", description="接続状態", default=False
+    is_server_running: BoolProperty(
+        name="Server Running",
+        description="サーバーが起動中かどうか",
+        default=False
     )
 
-
-class ExternalLayerItem(PropertyGroup):
-    """Kritaレイヤー情報を保持するプロパティ"""
-
-    layer_id: StringProperty(name="Layer ID", default="")
-    layer_name: StringProperty(name="Layer Name", default="")
-    visible: BoolProperty(name="Visible", default=True)
-    opacity: IntProperty(name="Opacity", default=100, min=0, max=100)
-    width: IntProperty(name="Width", default=0)
-    height: IntProperty(name="Height", default=0)
-    blend_mode: StringProperty(name="Blend Mode", default="normal")
-
-    # 新しいフィールド
-    layer_type: StringProperty(name="Layer Type", default="paintlayer")
-    depth: IntProperty(name="Depth", default=0, min=0)
-    locked: BoolProperty(name="Locked", default=False)
-    pinned: BoolProperty(name="Pinned", default=False)
-    x: IntProperty(name="X Position", default=0)
-    y: IntProperty(name="Y Position", default=0)
-    color_label: IntProperty(name="Color Label", default=0, min=0, max=255)
-    position_in_parent: IntProperty(name="Position in Parent", default=0)
-    has_mask: BoolProperty(name="Has Mask", default=False)
+    # is_connected: BoolProperty(
+    #     name="Is Connected", description="接続状態", default=False
+    # )
 
 
-class ExternalLayerTransferProperties(PropertyGroup):
+# class ExternalLayerItem(PropertyGroup):
+#     """Kritaレイヤー情報を保持するプロパティ"""
+
+#     layer_id: StringProperty(name="Layer ID", default="")
+#     layer_name: StringProperty(name="Layer Name", default="")
+#     visible: BoolProperty(name="Visible", default=True)
+#     opacity: IntProperty(name="Opacity", default=100, min=0, max=100)
+#     width: IntProperty(name="Width", default=0)
+#     height: IntProperty(name="Height", default=0)
+#     blend_mode: StringProperty(name="Blend Mode", default="normal")
+
+#     # 新しいフィールド
+#     layer_type: StringProperty(name="Layer Type", default="paintlayer")
+#     depth: IntProperty(name="Depth", default=0, min=0)
+#     locked: BoolProperty(name="Locked", default=False)
+#     pinned: BoolProperty(name="Pinned", default=False)
+#     x: IntProperty(name="X Position", default=0)
+#     y: IntProperty(name="Y Position", default=0)
+#     color_label: IntProperty(name="Color Label", default=0, min=0, max=255)
+#     position_in_parent: IntProperty(name="Position in Parent", default=0)
+#     has_mask: BoolProperty(name="Has Mask", default=False)
+
+
+class AddonProperties(PropertyGroup):
     """プロパティグループ：アドオンの設定を保持"""
 
     # RPC接続設定
@@ -104,46 +106,53 @@ class ExternalLayerTransferProperties(PropertyGroup):
         subtype="DIR_PATH",
     )
 
+    # イメージコレクション
+    images: CollectionProperty(
+        type=ImageItem,
+        name="Image Collection",
+        description="保持しているBlenderイメージのコレクション"
+    )
+
+
     # Kritaレイヤー一覧
-    krita_layers: CollectionProperty(type=ExternalLayerItem)
-    selected_layer_index: IntProperty(default=-1)
+    # krita_layers: CollectionProperty(type=ExternalLayerItem)
+    # selected_layer_index: IntProperty(default=-1)
 
     # UIモード切り替え
-    mode: EnumProperty(
-        name="Mode",
-        description="UIモードの選択",
-        items=[
-            ("SIMPLE", "Simple Mode", "シンプルモード"),
-            ("UCUPAINT", "Ucupaint Mode", "Ucupaintモード"),
-        ],
-        default="SIMPLE",
-    )
+    # mode: EnumProperty(
+    #     name="Mode",
+    #     description="UIモードの選択",
+    #     items=[
+    #         ("SIMPLE", "Simple Mode", "シンプルモード"),
+    #         ("UCUPAINT", "Ucupaint Mode", "Ucupaintモード"),
+    #     ],
+    #     default="SIMPLE",
+    # )
 
     # アクティブグループ管理
-    active_group_id: StringProperty(
-        name="Active Group ID",
-        description="最後にインポートしたアクティブグループのレイヤーID",
-        default="",
-    )
+    # active_group_id: StringProperty(
+    #     name="Active Group ID",
+    #     description="最後にインポートしたアクティブグループのレイヤーID",
+    #     default="",
+    # )
 
-    active_group_name: StringProperty(
-        name="Active Group Name",
-        description="最後にインポートしたアクティブグループ名",
-        default="",
-    )
+    # active_group_name: StringProperty(
+    #     name="Active Group Name",
+    #     description="最後にインポートしたアクティブグループ名",
+    #     default="",
+    # )
 
     # 自動クリーンアップ設定
-    auto_cleanup_on_group_change: BoolProperty(
-        name="Auto Cleanup on Group Change",
-        description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
-        default=True,
-    )
+    # auto_cleanup_on_group_change: BoolProperty(
+    #     name="Auto Cleanup on Group Change",
+    #     description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
+    #     default=True,
+    # )
 
 
 # 登録用のクラスリスト
 property_classes = [
-    PreferencesProperties,
+    ImageItem,
     RpcProperties,
-    ExternalLayerItem,
-    ExternalLayerTransferProperties,
+    AddonProperties,
 ]

@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Blender gRPCサーバー実装
+汎用gRPCサーバー実装
 
-Kritaからのレイヤー構造転送を受信するgRPCサーバー（サーバー機能のみ）
+betterproto生成されたServiceBaseの派生クラスを受け取ってgrpclibでサーバーを起動
 """
 
 import sys
 import os
 from pathlib import Path
-from concurrent import futures
-import grpc
+import asyncio
 import logging
-from typing import Optional, Callable, Dict, Any
+from typing import Type, Optional, Any, Callable
+import signal
+import threading
 
-import blender_pb2
-import blender_pb2_grpc
+# APIディレクトリのパスを追加
+api_dir = Path(__file__).parent.parent / "API" / "gen" / "python"
+sys.path.insert(0, str(api_dir))
+
+try:
+    import grpclib.server
+    from layer_transfer import BlenderBase
+except ImportError as e:
+    print(f"エラー: betterproto生成ファイルまたはgrpclibが見つかりません: {e}")
+    print("API/generate_stubs.py を実行してスタブを生成し、grpclibをインストールしてください")
+    sys.exit(1)
 
 # ログ設定
 logging.basicConfig(
@@ -25,199 +35,229 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-class BlenderLayerService(blender_pb2_grpc.BlenderServicer):
-    """Blenderレイヤー転送サービス（gRPCサーバー機能のみ）"""
+class GrpcServer:
+    """汎用gRPCサーバー"""
 
-    def __init__(self,
-                 set_directory_handler: Optional[Callable[[str], tuple[bool, str]]] = None,
-                 push_structure_handler: Optional[Callable[[Dict[str, Any], list], tuple[bool, str]]] = None):
-        """サービス初期化
+    def __init__(self, service_impl: BlenderBase, host: str = '0.0.0.0', port: int = 50051):
+        """サーバー初期化
 
         Args:
-            set_directory_handler: ディレクトリ設定時のコールバック関数
-            push_structure_handler: レイヤー構造受信時のコールバック関数
+            service_impl: BlenderBaseの派生クラスのインスタンス
+            host: バインドするホスト
+            port: バインドするポート
         """
-        self.image_directory: Optional[str] = None
-        self.set_directory_handler = set_directory_handler
-        self.push_structure_handler = push_structure_handler
-        logger.info("BlenderLayerService が初期化されました")
+        self.service_impl = service_impl
+        self.host = host
+        self.port = port
+        self.server = None
+        self._shutdown_event = asyncio.Event()
 
-    def SetDirectory(self, request: blender_pb2.SetDirectoryRequest, context) -> blender_pb2.SetDirectoryResponse:
-        """画像ディレクトリを設定
+    async def start(self) -> None:
+        """サーバーを開始"""
+        self.server = grpclib.server.Server([self.service_impl])
 
+        # シグナルハンドラーを設定
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, self._signal_handler)
+
+        # サーバーを開始
+        await self.server.start(self.host, self.port)
+        logger.info(f"gRPCサーバーが開始されました: {self.host}:{self.port}")
+
+        # 終了まで待機
+        await self._shutdown_event.wait()
+
+    async def stop(self) -> None:
+        """サーバーを停止"""
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+            logger.info("gRPCサーバーが停止されました")
+
+    def _signal_handler(self, signum, frame):
+        """シグナルハンドラー"""
+        logger.info(f"シグナル {signum} を受信しました。サーバーを停止中...")
+        self._shutdown_event.set()
+
+
+
+# グローバル変数でサーバーハンドルを管理
+_server_handle: Optional["_ServerHandle"] = None
+
+
+class _ServerHandle:
+    """内部用サーバーハンドル"""
+
+    def __init__(self, server: GrpcServer, thread: threading.Thread, loop: asyncio.AbstractEventLoop):
+        """
         Args:
-            request: ディレクトリ設定リクエスト
-            context: gRPCコンテキスト
-
-        Returns:
-            SetDirectoryResponse: 設定結果
+            server: GrpcServerインスタンス
+            thread: サーバー実行スレッド
+            loop: イベントループ
         """
-        try:
-            directory = request.directory
-            logger.info(f"ディレクトリ設定要求: {directory}")
+        self.server = server
+        self.thread = thread
+        self.loop = loop
+        self._stopped = False
 
-            # 外部ハンドラーが設定されている場合は呼び出し
-            if self.set_directory_handler:
-                try:
-                    success, message = self.set_directory_handler(directory)
-                    if not success:
-                        logger.error(f"外部ハンドラーでエラー: {message}")
-                        return blender_pb2.SetDirectoryResponse(
-                            success=False,
-                            message=message
-                        )
-                except Exception as e:
-                    logger.error(f"外部ハンドラー実行エラー: {e}")
-                    return blender_pb2.SetDirectoryResponse(
-                        success=False,
-                        message=f"外部ハンドラー実行エラー: {e}"
-                    )
+    def stop(self) -> None:
+        """サーバーを停止"""
+        if not self._stopped:
+            self._stopped = True
+            # イベントループ内でshutdown_eventを設定
+            asyncio.run_coroutine_threadsafe(
+                self._stop_server(),
+                self.loop
+            ).result()
+            # スレッドの終了を待つ
+            self.thread.join(timeout=5.0)
+            logger.info("サーバースレッドが停止しました")
 
-            logger.info(f"画像ディレクトリを設定しました: {directory}")
+    async def _stop_server(self) -> None:
+        """サーバー停止の内部実装"""
+        await self.server.stop()
 
-            return blender_pb2.SetDirectoryResponse(
-                success=True,
-                message=f"ディレクトリを設定しました: {directory}"
-            )
-
-        except Exception as e:
-            error_msg = f"ディレクトリ設定中にエラーが発生: {e}"
-            logger.error(error_msg)
-            return blender_pb2.SetDirectoryResponse(
-                success=False,
-                message=error_msg
-            )
-
-    def PushStructure(self, request: blender_pb2.PushStructureRequest, context) -> blender_pb2.PushStructureResponse:
-        """レイヤー構造全体を受信（Painterから送信）
-
-        Args:
-            request: レイヤー構造プッシュリクエスト
-            context: gRPCコンテキスト
-
-        Returns:
-            PushStructureResponse: 処理結果
-        """
-        try:
-            logger.info("レイヤー構造受信開始")
-
-            # レイヤー構造情報を取得
-            layer_structure = request.layer_structure
-            if not layer_structure:
-                error_msg = "レイヤー構造データが空です"
-                logger.error(error_msg)
-                return blender_pb2.PushStructureResponse(
-                    success=False,
-                    message=error_msg
-                )
-
-            # 外部ハンドラーが設定されている場合は呼び出し
-            if self.push_structure_handler:
-                try:
-                    doc_dict = {
-                        'name': doc_info.name,
-                        'width': doc_info.width,
-                        'height': doc_info.height
-                    }
-                    success, message = self.push_structure_handler(doc_dict, processed_layers)
-
-                    if success:
-                        logger.info(message)
-                        return blender_pb2.PushStructureResponse(
-                            success=True,
-                            message=message
-                        )
-                    else:
-                        logger.error(message)
-                        return blender_pb2.PushStructureResponse(
-                            success=False,
-                            message=message
-                        )
-
-                except Exception as e:
-                    error_msg = f"外部ハンドラー実行エラー: {e}"
-                    logger.error(error_msg)
-                    return blender_pb2.PushStructureResponse(
-                        success=False,
-                        message=error_msg
-                    )
-            else:
-                # ハンドラーが設定されていない場合は成功として扱う
-                message = f"レイヤー構造を受信しました。処理されたレイヤー数: {len(processed_layers)}"
-                logger.info(message)
-                return blender_pb2.PushStructureResponse(
-                    success=True,
-                    message=message
-                )
-
-        except Exception as e:
-            error_msg = f"レイヤー構造処理中にエラーが発生: {e}"
-            logger.error(error_msg, exc_info=True)
-            return blender_pb2.PushStructureResponse(
-                success=False,
-                message=error_msg
-            )
+    def is_alive(self) -> bool:
+        """サーバーが稼働中か確認"""
+        return self.thread.is_alive() and not self._stopped
 
 
-def serve(port: int = 50051,
-          set_directory_handler: Optional[Callable[[str], tuple[bool, str]]] = None,
-          push_structure_handler: Optional[Callable[[Dict[str, Any], list], tuple[bool, str]]] = None) -> None:
-    """gRPCサーバーを起動
+def start_server(
+    service_impl: BlenderBase,
+    host: str = 'localhost',
+    port: int = 50051,
+    on_exit: Optional[Callable[[], None]] = None
+) -> bool:
+    """サーバーを起動
 
     Args:
-        port: リスニングポート
-        set_directory_handler: ディレクトリ設定時のコールバック関数
-        push_structure_handler: レイヤー構造受信時のコールバック関数
+        service_impl: BlenderBaseの派生クラスのインスタンス
+        host: バインドするホスト
+        port: バインドするポート
+        on_state_change: 状態変化時に呼ばれるコールバック（引数: is_running）
+
+    Returns:
+        bool: 起動成功時True
     """
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    global _server_handle
 
-    # サービスをサーバーに追加
-    service = BlenderLayerService(set_directory_handler, push_structure_handler)
-    blender_pb2_grpc.add_BlenderServicer_to_server(service, server)
+    # 既に起動している場合
+    if _server_handle and _server_handle.is_alive():
+        logger.warning("サーバーは既に起動しています")
+        return False
 
-    # ポートを設定
-    listen_addr = f'[::]:{port}'
-    server.add_insecure_port(listen_addr)
+    server = GrpcServer(service_impl, host, port)
+    loop = None
+    ready_event = threading.Event()
 
-    # サーバー開始
-    server.start()
-    logger.info(f"Blender gRPCサーバーが開始されました: {listen_addr}")
+    def run_server():
+        nonlocal loop
+        try:
+            # 新しいイベントループを作成
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
 
-    try:
-        server.wait_for_termination()
-    except KeyboardInterrupt:
-        logger.info("サーバーを停止中...")
-        server.stop(0)
+            # サーバー開始タスクを作成
+            async def start_and_signal():
+                server.host = host
+                server.port = port
+                await server.start()
+                logger.info(f"スレッド内でgRPCサーバーが開始されました: {host}:{port}")
+                ready_event.set()  # サーバー起動完了を通知
+
+            # サーバーを初期化
+            server.server = grpclib.server.Server([service_impl])
+
+            # サーバーを実行
+            loop.run_until_complete(start_and_signal())
+        except Exception as e:
+            logger.error(f"サーバースレッドでエラー: {e}")
+        finally:
+            if loop is not None:
+                loop.close()
+            if on_exit:
+                on_exit()
+
+    # スレッドを作成・開始
+    thread = threading.Thread(target=run_server, daemon=True)
+    thread.start()
+
+    # サーバー起動を待つ
+    if not ready_event.wait(timeout=5.0):
+        logger.error("サーバーの起動がタイムアウトしました")
+        if on_exit:
+            on_exit()
+        return False
+
+    # ハンドルを保存
+    if loop is not None:
+        _server_handle = _ServerHandle(server, thread, loop)
+        return True
+    return False
 
 
-def main() -> None:
-    """メイン関数（テスト用）"""
-    import argparse
+def stop_server() -> bool:
+    """サーバーを停止
 
-    parser = argparse.ArgumentParser(description='Blender gRPCサーバー')
-    parser.add_argument(
-        '--port',
-        type=int,
-        default=50051,
-        help='リスニングポート (default: 50051)'
-    )
+    Returns:
+        bool: 停止成功時True
+    """
+    global _server_handle
 
-    args = parser.parse_args()
+    if not _server_handle:
+        logger.warning("起動しているサーバーがありません")
+        return False
 
-    # テスト用ハンドラー
-    def test_set_directory(directory: str) -> tuple[bool, str]:
-        print(f"テスト: ディレクトリ設定 - {directory}")
-        return True, f"テスト用ディレクトリ設定完了: {directory}"
+    if not _server_handle.is_alive():
+        logger.warning("サーバーは既に停止しています")
+        _server_handle = None
+        return False
 
-    def test_push_structure(doc_info: Dict[str, Any], layers: list) -> tuple[bool, str]:
-        print(f"テスト: レイヤー構造受信 - {doc_info['name']}, {len(layers)}レイヤー")
-        for layer in layers:
-            print(f"  - {layer['name']}: {layer['image_path']}")
-        return True, f"テスト用レイヤー処理完了: {len(layers)}個のレイヤー"
-
-    logger.info("Blender gRPCサーバーを起動中...")
-    serve(args.port, test_set_directory, test_push_structure)
+    _server_handle.stop()
+    _server_handle = None
+    return True
 
 
-if __name__ == '__main__':
-    main()
+def is_server_running() -> bool:
+    """サーバーが起動中か確認
+
+    Returns:
+        bool: 起動中の場合True
+    """
+    global _server_handle
+    return _server_handle is not None and _server_handle.is_alive()
+
+
+# # 使用例・テスト用の実装
+# class TestBlenderService(BlenderBase):
+#     """テスト用のBlenderサービス実装"""
+
+#     async def set_directory(self, request) -> "SetDirectoryResponse":
+#         """ディレクトリ設定のテスト実装"""
+#         from layer_transfer import SetDirectoryResponse
+
+#         logger.info(f"テスト: ディレクトリ設定要求 - {request.directory}")
+
+#         # 簡単なバリデーション
+#         if not request.directory:
+#             return SetDirectoryResponse(success=False)
+
+#         return SetDirectoryResponse(success=True)
+
+#     async def push_structure(self, request) -> "PushStructureResponse":
+#         """レイヤー構造プッシュのテスト実装"""
+#         from layer_transfer import PushStructureResponse, ErrorInfo
+
+#         logger.info(f"テスト: レイヤー構造受信 - {len(request.structure)}個のレイヤー")
+
+#         # レイヤー情報をログ出力
+#         for layer in request.structure:
+#             logger.info(f"  - レイヤー: {layer.name} (ID: {layer.id})")
+
+#         return PushStructureResponse(
+#             success=True,
+#             received_layer_count=len(request.structure),
+#             operations=[],  # 実際の処理結果を返す
+#             errors=[]
+#         )
+

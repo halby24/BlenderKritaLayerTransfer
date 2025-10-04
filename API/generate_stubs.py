@@ -107,7 +107,7 @@ def generate_stubs(languages: Optional[List[str]] = None) -> bool:
         languages = ["python"]
 
     api_dir = get_api_directory()
-    proto_dir = api_dir / "schemas" / "protobuf"
+    proto_dir = api_dir / "schemas"
 
     print(f"Script directory: {api_dir}")
     print(f"Proto files directory: {proto_dir}")

@@ -1,6 +1,13 @@
 {
     "python.analysis.extraPaths": [
-        "C:\\Users\\halby\\AppData\\Roaming\\Blender Foundation\\Blender\\4.5\\extensions\\blender_org",
+        "${env:APPDATA}/Blender Foundation/Blender/4.5/extensions/blender_org",
         "${workspaceFolder}/API/gen/python"
+    ],
+    "blender.environmentVariables": {
+        "PYTHONPATH": "${workspaceFolder}\\.venv\\Lib\\site-packages;${workspaceFolder}\\API\\gen\\python",
+    },
+    "blender.additionalArguments": [
+        "--debug",
+        "--python-use-system-env"
     ]
 }
