@@ -1,4 +1,4 @@
-"""Krita(gRPC¯é¤¢óÈ"""
+"""Kritaã®gRPCã‚¯ãƒ©ã‚¤ã‚¢ãƒ³ãƒˆ"""
 
 import asyncio
 from typing import Optional, List
@@ -6,7 +6,7 @@ from grpclib.client import Channel
 import sys
 from pathlib import Path
 
-# UŒ_³üÉ’¤óİüÈÑ¹kı 
+# ç”Ÿæˆã•ã‚ŒãŸã‚¹ã‚¿ãƒ–ã‚’è¿½åŠ 
 api_path = Path(__file__).parent.parent.parent / "API" / "gen" / "python"
 sys.path.insert(0, str(api_path))
 
@@ -22,134 +22,103 @@ from layer_transfer import (
 
 
 class BlenderRPCClient:
-    """Blender gRPCµüÓ¹hná¯é¤¢óÈ"""
-    
+    """Blender gRPCã‚¯ãƒ©ã‚¤ã‚¢ãƒ³ãƒˆ"""
+
     def __init__(self, host: str = "localhost", port: int = 50051):
         """
-        
-        
+        åˆæœŸåŒ–
+
         Args:
-            host: µüĞüÛ¹È
-            port: µüĞüİüÈ
+            host: ãƒ›ã‚¹ãƒˆå
+            port: ãƒãƒ¼ãƒˆç•ªå·
         """
         self.host = host
         self.port = port
-        self.channel: Optional[Channel] = None
-        self.stub: Optional[BlenderStub] = None
-    
-    async def connect(self):
-        """µüĞük¥š"""
-        self.channel = Channel(self.host, self.port)
-        self.stub = BlenderStub(self.channel)
-    
-    async def disconnect(self):
-        """µüĞüK‰­"""
-        if self.channel:
-            self.channel.close()
-            self.channel = None
-            self.stub = None
-    
+
+    async def _execute_with_connection(self, func):
+        """æ¥ç¶šã—ã¦å®Ÿè¡Œå¾Œã€åˆ‡æ–­ã™ã‚‹"""
+        channel = Channel(self.host, self.port)
+        stub = BlenderStub(channel)
+        try:
+            return await func(stub)
+        finally:
+            channel.close()
+
     async def ping(self, message: str = "ping") -> tuple[str, int]:
         """
-        Pingê¯¨¹È’á
-        
+        Pingãƒªã‚¯ã‚¨ã‚¹ãƒˆ
+
         Args:
-            message: ááÃ»ü¸
-            
+            message: ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸
+
         Returns:
-            (áÃ»ü¸, ¿¤à¹¿ó×)n¿×ë
+            (ãƒ¡ãƒƒã‚»ãƒ¼ã‚¸, ã‚¿ã‚¤ãƒ ã‚¹ã‚¿ãƒ³ãƒ—)ã®ã‚¿ãƒ—ãƒ«
         """
-        if not self.stub:
-            raise RuntimeError("Not connected to server")
+        async def _ping(stub):
+            request = PingRequest(message=message)
+            response = await stub.ping(request)
+            return response.message, response.timestamp
         
-        request = PingRequest(message=message)
-        response = await self.stub.ping(request)
-        return response.message, response.timestamp
-    
+        return await self._execute_with_connection(_ping)
+
     async def set_directory(self, directory: str) -> bool:
         """
-        İXÇ£ì¯Èê’-š
-        
+        ä¿å­˜ãƒ‡ã‚£ãƒ¬ã‚¯ãƒˆãƒªã‚’è¨­å®š
+
         Args:
-            directory: Ç£ì¯ÈêÑ¹
-            
+            directory: ãƒ‡ã‚£ãƒ¬ã‚¯ãƒˆãƒªãƒ‘ã‚¹
+
         Returns:
-            ŸW_4True
+            æˆåŠŸæ™‚True
         """
-        if not self.stub:
-            raise RuntimeError("Not connected to server")
+        async def _set_directory(stub):
+            request = SetDirectoryRequest(directory=directory)
+            response = await stub.set_directory(request)
+            return response.success
         
-        request = SetDirectoryRequest(directory=directory)
-        response = await self.stub.set_directory(request)
-        return response.success
-    
+        return await self._execute_with_connection(_set_directory)
+
     async def push_structure(self, layers: List[LayerNode]) -> tuple[bool, int, List[LayerNode], List[ErrorInfo]]:
         """
-        ì¤äüË ’á
-        
+        ãƒ¬ã‚¤ãƒ¤ãƒ¼æ§‹é€ ã‚’é€ä¿¡
+
         Args:
-            layers: ì¤äüÎüÉnê¹È
-            
+            layers: ãƒ¬ã‚¤ãƒ¤ãƒ¼ãƒãƒ¼ãƒ‰ã®ãƒªã‚¹ãƒˆ
+
         Returns:
-            (ŸÕé°, ×áì¤äüp, Í\ê¹È, ¨éüê¹È)n¿×ë
+            (æˆåŠŸ, ãƒ¬ã‚¤ãƒ¤ãƒ¼æ•°, æ“ä½œãƒªã‚¹ãƒˆ, ã‚¨ãƒ©ãƒ¼ãƒªã‚¹ãƒˆ)ã®ã‚¿ãƒ—ãƒ«
         """
-        if not self.stub:
-            raise RuntimeError("Not connected to server")
+        async def _push_structure(stub):
+            request = PushStructureRequest(structure=layers)
+            response = await stub.push_structure(request)
+            return (
+                response.success,
+                response.received_layer_count,
+                response.operations,
+                response.errors
+            )
         
-        request = PushStructureRequest(structure=layers)
-        response = await self.stub.push_structure(request)
-        return (
-            response.success,
-            response.received_layer_count,
-            response.operations,
-            response.errors
-        )
-    
+        return await self._execute_with_connection(_push_structure)
+
     async def save_all_images(self, directory: str, format: str = "png") -> tuple[bool, int, List[str], List[ErrorInfo]]:
         """
-        h;Ï’İX
-        
+        å…¨ç”»åƒã‚’ä¿å­˜
+
         Args:
-            directory: İXHÇ£ì¯Èê
-            format: ;ÏÕ©üŞÃÈ (png, jpgI)
-            
+            directory: ãƒ‡ã‚£ãƒ¬ã‚¯ãƒˆãƒª
+            format: ç”»åƒãƒ•ã‚©ãƒ¼ãƒãƒƒãƒˆ (png, jpgãªã©)
+
         Returns:
-            (ŸÕé°, İXp, İXÑ¹ê¹È, ¨éüê¹È)n¿×ë
+            (æˆåŠŸ, ä¿å­˜æ•°, ä¿å­˜ãƒ‘ã‚¹ãƒªã‚¹ãƒˆ, ã‚¨ãƒ©ãƒ¼ãƒªã‚¹ãƒˆ)ã®ã‚¿ãƒ—ãƒ«
         """
-        if not self.stub:
-            raise RuntimeError("Not connected to server")
+        async def _save_all_images(stub):
+            request = SaveAllImagesRequest(directory=directory, format=format)
+            response = await stub.save_all_images(request)
+            return (
+                response.success,
+                response.saved_count,
+                response.saved_paths,
+                response.errors
+            )
         
-        request = SaveAllImagesRequest(directory=directory, format=format)
-        response = await self.stub.save_all_images(request)
-        return (
-            response.success,
-            response.saved_count,
-            response.saved_paths,
-            response.errors
-        )
-    
-    async def __aenter__(self):
-        """³óÆ­¹ÈŞÍü¸ãühWf(Bn¥š"""
-        await self.connect()
-        return self
-    
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """³óÆ­¹ÈŞÍü¸ãühWf(Bn­"""
-        await self.disconnect()
-
-
-# (‹
-async def main():
-    """(‹"""
-    async with BlenderRPCClient() as client:
-        # Pingá
-        message, timestamp = await client.ping("hello")
-        print(f"Ping response: {message} at {timestamp}")
-        
-        # Ç£ì¯Èê-š
-        success = await client.set_directory("/tmp/images")
-        print(f"Set directory: {success}")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+        return await self._execute_with_connection(_save_all_images)
