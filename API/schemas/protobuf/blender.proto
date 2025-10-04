@@ -4,12 +4,12 @@ package layer_transfer;
 
 import "layer_types.proto";
 
-// Painter RPC Service
-service PainterService {
+// Blender RPC Service (サーバー専用)
+service BlenderService {
   // 画像ディレクトリを設定
   rpc SetDirectory(SetDirectoryRequest) returns (SetDirectoryResponse);
-  
-  // レイヤー構造全体を送信
+
+  // レイヤー構造全体を受信（Painterから送信）
   rpc PushStructure(PushStructureRequest) returns (PushStructureResponse);
 }
 
@@ -23,17 +23,9 @@ message SetDirectoryResponse {
   bool success = 1; // 設定結果
 }
 
-// レイヤー構造送信オプション
-message PushOptions {
-  bool include_image_data = 1;    // 画像データを含めるか（デフォルト: false）
-  int32 compression_level = 2;    // 圧縮レベル（0:無圧縮, 9:最大圧縮、デフォルト: 6）
-  SyncMode sync_mode = 3;         // 同期モード（デフォルト: merge）
-}
-
 // PushStructure リクエスト
 message PushStructureRequest {
   repeated LayerNode structure = 1; // 送信するレイヤー構造
-  PushOptions options = 2;          // 送信オプション（オプション）
 }
 
 // PushStructure レスポンス
