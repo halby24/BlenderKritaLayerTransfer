@@ -57,30 +57,31 @@ enum BlendMode {
 // }
 
 // 2次元ベクトル
-message Vector2D {
-  double x = 1;
-  double y = 2;
-}
+// message Vector2D {
+//   double x = 1;
+//   double y = 2;
+// }
 
-// 矩形領域
-message Rectangle {
-  double x = 1;      // 左上X座標
-  double y = 2;      // 左上Y座標
-  double width = 3;  // 幅
-  double height = 4; // 高さ
-}
+// // 矩形領域
+// message Rectangle {
+//   double x = 1;      // 左上X座標
+//   double y = 2;      // 左上Y座標
+//   double width = 3;  // 幅
+//   double height = 4; // 高さ
+// }
 
-// レイヤー画像データ
-message LayerImage {
-  int32 width = 1;  // 画像の幅（ピクセル）
-  int32 height = 2; // 画像の高さ（ピクセル）
-}
+// // レイヤー画像データ
+// message LayerImage {
+//   int32 width = 1;  // 画像の幅（ピクセル）
+//   int32 height = 2; // 画像の高さ（ピクセル）
+// }
 
 // レイヤーマスク
 message LayerMask {
-  bool enabled = 1;       // マスクの有効/無効
-  bool linked = 2;        // レイヤーとのリンク（デフォルト: true）
-  LayerImage data = 3;    // マスクデータ（オプション）
+  string id = 1;
+  bool enabled = 2;       // マスクの有効/無効
+  bool linked = 3;        // レイヤーとのリンク（デフォルト: true）
+  // LayerImage data = 3;    // マスクデータ（オプション）
 }
 
 // レイヤーノード（再帰的構造）
