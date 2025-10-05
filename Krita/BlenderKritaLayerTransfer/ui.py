@@ -1,4 +1,5 @@
 from PyQt5.QtWidgets import *
+from PyQt5.QtCore import *
 from krita import *
 
 # 処理部分をインポート
@@ -49,14 +50,11 @@ class BLTDocker(DockWidget):
         self.ping_button.clicked.connect(self.operations.action_ping)
         operations_layout.addWidget(self.ping_button)
 
-        # ディレクトリ設定ボタン
-        dir_layout = QHBoxLayout()
+        # ディレクトリ設定欄
+        dir_label = QLabel("画像ディレクトリ:")
+        operations_layout.addWidget(dir_label)
         self.dir_edit = QLineEdit()
-        dir_layout.addWidget(self.dir_edit)
-        self.set_dir_button = QPushButton("ディレクトリ設定")
-        self.set_dir_button.clicked.connect(self.operations.action_set_directory)
-        dir_layout.addWidget(self.set_dir_button)
-        operations_layout.addLayout(dir_layout)
+        operations_layout.addWidget(self.dir_edit)
 
         # レイヤー構造送信ボタン
         self.push_structure_button = QPushButton("レイヤー構造を送信")
@@ -64,13 +62,9 @@ class BLTDocker(DockWidget):
         operations_layout.addWidget(self.push_structure_button)
 
         # 画像読み込みボタン
-        load_layout = QHBoxLayout()
-        self.load_dir_edit = QLineEdit()
-        load_layout.addWidget(self.load_dir_edit)
         self.load_images_button = QPushButton("Blenderから画像を読み込み")
         self.load_images_button.clicked.connect(self.operations.action_load_images)
-        load_layout.addWidget(self.load_images_button)
-        operations_layout.addLayout(load_layout)
+        operations_layout.addWidget(self.load_images_button)
 
         operations_group.setLayout(operations_layout)
         layout.addWidget(operations_group)

@@ -9,13 +9,11 @@ from layer_transfer import (
     LayerNode,
     ErrorInfo,
     PingRequest,
-    SetDirectoryRequest,
     PushStructureRequest,
     SaveAllImagesRequest,
     LayerType,
     BlendMode
 )
-
 
 class RPCWorker(QThread):
     """RPC実行用のワーカースレッド"""
@@ -90,8 +88,8 @@ class Operations:
         self.log("Ping送信中...")
         self._execute_async(self._ping_impl, "test ping")
 
-    def action_set_directory(self):
-        """ディレクトリ設定アクション"""
+    def action_push_structure(self):
+        """レイヤー構造送信アクション"""
         if self.is_busy():
             self.log("エラー: 別の処理が実行中です")
             return
@@ -101,17 +99,8 @@ class Operations:
             self.log("エラー: ディレクトリを入力してください")
             return
 
-        self.log(f"ディレクトリ設定中: {directory}")
-        self._execute_async(self._set_directory_impl, directory)
-
-    def action_push_structure(self):
-        """レイヤー構造送信アクション"""
-        if self.is_busy():
-            self.log("エラー: 別の処理が実行中です")
-            return
-
-        self.log("レイヤー構造送信中...")
-        self._execute_async(self._push_structure_impl)
+        self.log(f"レイヤー構造送信中... (ディレクトリ: {directory})")
+        self._execute_async(self._push_structure_impl, directory)
 
     def action_load_images(self):
         """画像読み込みアクション"""
@@ -156,20 +145,14 @@ class Operations:
         response = await client.ping(PingRequest())
         return  response.timestamp
 
-    async def _set_directory_impl(self, directory: str) -> bool:
-        """ディレクトリ設定実装"""
-        client = self._get_client()
-        response = await client.set_directory(SetDirectoryRequest(directory=directory))
-        return response.success
-
-    async def _push_structure_impl(self) -> Tuple[bool, List[ErrorInfo]]:
+    async def _push_structure_impl(self, directory: str) -> Tuple[bool, List[ErrorInfo]]:
         """レイヤー構造送信実装"""
         layers = self._extract_layer_structure()
         if not layers:
             raise ValueError("アクティブなドキュメントがありません")
 
         client = self._get_client()
-        response = await client.push_structure(PushStructureRequest(structure=layers))
+        response = await client.push_structure(PushStructureRequest(structure=layers, directory=directory))
         return response.success, response.errors
 
     async def _save_and_load_images_impl(self, directory: str) -> Tuple[bool, List[str]]:
@@ -200,11 +183,11 @@ class Operations:
 
     def _node_to_layer_nodes(self, node: Node) -> List[LayerNode]:
         """KritaのNodeをLayerNodeに変換"""
-        layers = []
+        layers: list[LayerNode] = []
 
         for child in node.childNodes():
             layer_node = LayerNode(
-                id=child.uniqueId().toHex(),
+                id=child.uniqueId().toString(),
                 name=child.name(),
                 layer_type=self._get_layer_type_enum(child),
                 visible=child.visible(),

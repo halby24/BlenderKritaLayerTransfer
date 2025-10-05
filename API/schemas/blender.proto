@@ -9,9 +9,6 @@ service Blender {
   // 接続確認用
   rpc Ping(PingRequest) returns (PingResponse);
 
-  // 画像ディレクトリを設定
-  rpc SetDirectory(SetDirectoryRequest) returns (SetDirectoryResponse);
-
   // レイヤー構造全体を受信（Painterから送信）
   rpc PushStructure(PushStructureRequest) returns (PushStructureResponse);
 
@@ -28,19 +25,10 @@ message PingResponse {
   int64 timestamp = 2; // タイムスタンプ（Unix時間ミリ秒）
 }
 
-// SetDirectory リクエスト
-message SetDirectoryRequest {
-  string directory = 1; // 設定するディレクトリパス
-}
-
-// SetDirectory レスポンス
-message SetDirectoryResponse {
-  bool success = 1; // 設定結果
-}
-
 // PushStructure リクエスト
 message PushStructureRequest {
   repeated LayerNode structure = 1; // 送信するレイヤー構造
+  string directory = 2;             // 画像ディレクトリパス
 }
 
 // PushStructure レスポンス

@@ -9,6 +9,7 @@ import os
 import subprocess
 
 from layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
+from context import ctx
 
 # logger = logging.getLogger(__name__)
 
@@ -49,10 +50,9 @@ from layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
 class LayerManager:
     """Kritaのレイヤー操作を管理するクラス"""
 
-    def __init__(self, log_callback=None, imagemagick_path: str):
+    def __init__(self, log_callback=None):
         self.krita_instance = Krita.instance()
         self.log_callback = log_callback
-        self.imagemagick_path = imagemagick_path
 
     def _log(self, message: str):
         """ログメッセージを出力"""
@@ -533,8 +533,6 @@ class LayerManager:
                 yRes = doc.yRes()
 
                 # boundsはexportlayersプラグイン同様にレイヤーの境界を使用
-                # ただし、クロップしない場合はQRect()を渡す
-                from PyQt5.QtCore import QRect
 
                 bounds = QRect(
                     0, 0, doc.width(), doc.height()
@@ -566,7 +564,7 @@ class LayerManager:
                 f"Successfully exported layer {layer_id} to {export_path}, size: {file_size} bytes"
             )
 
-            # ImageMagickが設定されている場合、レイヤーサイズをキャンバスサイズに拡張
+            # レイヤーサイズをキャンバスサイズに拡張
             doc = self.get_active_document()
             if doc:
                 layer_bounds = layer.bounds()  # QRect型として取得
@@ -755,7 +753,7 @@ class LayerManager:
                                    layer_bounds: QRect, canvas_width: int, canvas_height: int) -> bool:
         """ImageMagickを使ってレイヤーサイズとboundからキャンバスサイズとの差分を透明ピクセルで埋める"""
         # ImageMagickのconvertコマンドを構築
-        magick_convert = os.path.join(self.imagemagick_path, "magick.exe")
+        magick_convert = os.path.join(ctx.get('image_magic_path', ''), "magick.exe")
 
         # レイヤーの境界情報を取得
         x, y = layer_bounds.x(), layer_bounds.y()
@@ -777,7 +775,7 @@ class LayerManager:
                                    layer_bounds: QRect) -> bool:
         """ImageMagickを使ってキャンバスサイズからレイヤーのboundsに基づいてクロップする"""
         # ImageMagickのconvertコマンドを構築
-        magick_convert = os.path.join(self.imagemagick_path, "magick.exe")
+        magick_convert = os.path.join(ctx.get('image_magic_path', ''), "magick.exe")
 
         # レイヤーの境界情報を取得
         x, y, width, height = layer_bounds.x(), layer_bounds.y(), layer_bounds.width(), layer_bounds.height()
