@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 
 from krita import *
+from PyKrita.krita import *
+
 import logging
 from typing import Any, List, Dict, Optional
 import base64
@@ -9,6 +11,8 @@ import tempfile
 import os
 import shutil
 import atexit
+
+from layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
 
 # logger = logging.getLogger(__name__)
 
@@ -53,11 +57,11 @@ class LayerManager:
         self.krita_instance = Krita.instance()
         self.log_callback = log_callback
 
-    def _log(self, message):
+    def _log(self, message: str):
         """ログメッセージを出力"""
         if self.log_callback:
             self.log_callback(message)
-        logger.info(message)
+        # logger.info(message)
 
     def get_active_document(self):
         """アクティブなドキュメントを取得"""
@@ -137,42 +141,101 @@ class LayerManager:
 
     #     return flat_list
 
-    def _collect_layers(self, node, layers, depth=0):
-        """ノードを再帰的に収集してレイヤー情報を作成"""
+    def collect_layers(self, node: Node):
+        """ノードを再帰的に収集してLayerTree構造を作成"""
         children = node.childNodes()
         self._log(f"  Checking node: {node.name()}, has {len(children)} children")
 
+        layer_nodes: list[LayerNode] = []
         for child in children:
             child_type = child.type()
+            if self._is_mask(child):
+                continue
+
             self._log(f"    Found child: {child.name()} (type: {child_type})")
 
-            bounds = child.bounds()
-            layer_info = {
-                "id": child.uniqueId().toString(),
-                "name": child.name(),  # 元の名前をそのまま使用
-                "visible": child.visible(),
-                "opacity": child.opacity(),
-                "type": child.type(),
-                "blend_mode": child.blendingMode(),
-                "x": bounds.x(),
-                "y": bounds.y(),
-                "width": bounds.width(),
-                "height": bounds.height(),
-                "depth": depth,
-                "locked": child.locked(),
-                "pinned": (
-                    child.pinToTimeline() if hasattr(child, "pinToTimeline") else False
-                ),
-            }
-            layers.append(layer_info)
+            # 子レイヤーを再帰的に収集
+            child_layers: list[LayerNode] = []
+            if child_type == "grouplayer":
+                self._log(f"    Entering group: {child.name()}")
+                child_layers = self.collect_layers(child)
+
+            layer_node = LayerNode(
+                id=child.uniqueId().toString(),
+                name=child.name(),
+                layer_type=self._map_layer_type(child_type),
+                visible=child.visible(),
+                opacity=child.opacity() / 255.0,  # 0.0-1.0の範囲に正規化
+                blend_mode=self._map_blend_mode(child.blendingMode()),
+                children=child_layers,
+                mask=self._get_layer_mask(child)
+            )
+            layer_nodes.append(layer_node)
             self._log(
                 f"    Added {child_type}: {child.name()} (ID: {child.uniqueId().toString()})"
             )
 
-            if child_type == "grouplayer":
-                # グループレイヤーの子レイヤーを再帰的に収集
-                self._log(f"    Entering group: {child.name()}")
-                self._collect_layers(child, layers, depth + 1)
+        return layer_nodes
+
+    def _map_layer_type(self, krita_type: str) -> LayerType:
+        """KritaのレイヤータイプをProtobufのLayerTypeに変換"""
+        mapping = {
+            "paintlayer": LayerType.PAINT,
+            "grouplayer": LayerType.GROUP,
+            "filllayer": LayerType.FILL,
+        }
+        return mapping.get(krita_type, LayerType.UNSPECIFIED)
+
+    def _map_blend_mode(self, krita_blend_mode: str) -> BlendMode:
+        """Kritaのブレンドモードをprotobufの値にマッピング"""
+        mapping = {
+            "normal": BlendMode.NORMAL,
+            "multiply": BlendMode.MULTIPLY,
+            "screen": BlendMode.SCREEN,
+            "overlay": BlendMode.OVERLAY,
+            "soft_light": BlendMode.SOFT_LIGHT,
+            "hard_light": BlendMode.HARD_LIGHT,
+            "color_dodge": BlendMode.COLOR_DODGE,
+            "color_burn": BlendMode.COLOR_BURN,
+            "darken": BlendMode.DARKEN,
+            "lighten": BlendMode.LIGHTEN,
+            "add": BlendMode.ADD,
+            "subtract": BlendMode.SUBTRACT,
+            "difference": BlendMode.DIFFERENCE,
+            "exclusion": BlendMode.EXCLUSION,
+            "hue": BlendMode.HUE,
+            "saturation": BlendMode.SATURATION,
+            "color": BlendMode.COLOR,
+            "luminosity": BlendMode.LUMINOSITY,
+        }
+        return mapping.get(krita_blend_mode.lower(), BlendMode.NORMAL)
+
+    def _is_mask(self, layer: Node) -> bool:
+        """レイヤーがマスクかどうかを判定"""
+        mask_types = {
+            "filtermask",
+            "selectionmask",
+            "transparencymask",
+            "transformmask",
+            "colorizemask"
+        }
+        return layer.type().lower() in mask_types
+
+    def _get_layer_mask(self, layer: Node) -> Optional[LayerMask]:
+        """レイヤーマスク情報を取得"""
+        try:
+            # レイヤーの子を走査してTransparencyMaskがあるかチェック
+            children = layer.childNodes()
+            for child in children:
+                if child.type().lower() == "transparencymask":
+                    return LayerMask(
+                        enabled=child.visible(),
+                        linked=True,  # Kritaではデフォルトでリンク
+                        data=None     # 実際のマスクデータは必要に応じて実装
+                    )
+        except AttributeError:
+            pass
+        return None
 
     def get_layer_by_id(self, layer_id: str):
         """IDでレイヤーを取得"""

@@ -79,7 +79,6 @@ message LayerImage {
 // レイヤーマスク
 message LayerMask {
   bool enabled = 1;       // マスクの有効/無効
-  // MaskType mark_type = 2;      // マスクタイプ
   bool linked = 2;        // レイヤーとのリンク（デフォルト: true）
   LayerImage data = 3;    // マスクデータ（オプション）
 }
@@ -93,7 +92,7 @@ message LayerNode {
   double opacity = 5;               // 不透明度（0.0-1.0、デフォルト: 1.0）
   BlendMode blend_mode = 6;         // ブレンドモード（デフォルト: normal）
   repeated LayerNode children = 7;  // 子レイヤーのリスト（グループレイヤーの場合）
-  LayerMask mask = 8;               // レイヤーマスク（オプション）
+  optional LayerMask mask = 8;               // レイヤーマスク（オプション）
 }
 
 // エラー情報

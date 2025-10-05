@@ -8,25 +8,23 @@ import "layer_types.proto";
 service Blender {
   // 接続確認用
   rpc Ping(PingRequest) returns (PingResponse);
-  
+
   // 画像ディレクトリを設定
   rpc SetDirectory(SetDirectoryRequest) returns (SetDirectoryResponse);
 
   // レイヤー構造全体を受信（Painterから送信）
   rpc PushStructure(PushStructureRequest) returns (PushStructureResponse);
-  
+
   // 全ての画像を保存
   rpc SaveAllImages(SaveAllImagesRequest) returns (SaveAllImagesResponse);
 }
 
 // Ping リクエスト
 message PingRequest {
-  string message = 1; // 送信メッセージ（オプション）
 }
 
 // Ping レスポンス
 message PingResponse {
-  string message = 1; // 応答メッセージ
   int64 timestamp = 2; // タイムスタンプ（Unix時間ミリ秒）
 }
 
@@ -48,21 +46,15 @@ message PushStructureRequest {
 // PushStructure レスポンス
 message PushStructureResponse {
   bool success = 1;                     // 送信結果
-  int32 received_layer_count = 2;       // 受信したレイヤー数
-  repeated LayerNode operations = 3;    // 実行された操作リスト
-  repeated ErrorInfo errors = 4;        // エラー情報
+  repeated ErrorInfo errors = 2;        // エラー情報
 }
 
 // SaveAllImages リクエスト
 message SaveAllImagesRequest {
-  string directory = 1; // 保存先ディレクトリ（空の場合は設定済みディレクトリを使用）
-  string format = 2;    // 画像フォーマット（PNG, JPEG等、空の場合はPNG）
 }
 
 // SaveAllImages レスポンス
 message SaveAllImagesResponse {
   bool success = 1;               // 保存結果
-  int32 saved_count = 2;          // 保存した画像数
-  repeated string saved_paths = 3; // 保存したファイルパスのリスト
-  repeated ErrorInfo errors = 4;   // エラー情報
+  repeated ErrorInfo errors = 2;   // エラー情報
 }
