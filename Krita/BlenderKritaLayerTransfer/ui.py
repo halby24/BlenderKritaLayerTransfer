@@ -29,6 +29,7 @@ class BLTDocker(DockWidget):
         # ホスト設定
         connection_layout.addWidget(QLabel("ホスト:"), 0, 0)
         self.host_edit = QLineEdit("localhost")
+        self.host_edit.textEdited.connect(self.on_host_changed)
         connection_layout.addWidget(self.host_edit, 0, 1)
 
         # ポート設定
@@ -36,27 +37,29 @@ class BLTDocker(DockWidget):
         self.port_spinbox = QSpinBox()
         self.port_spinbox.setRange(1024, 65535)
         self.port_spinbox.setValue(50051)
+        self.port_spinbox.valueChanged.connect(self.on_port_changed)
         connection_layout.addWidget(self.port_spinbox, 1, 1)
 
         connection_group.setLayout(connection_layout)
         layout.addWidget(connection_group)
 
-        # RPC操作ボタン
-        operations_group = QGroupBox("操作")
-        operations_layout = QVBoxLayout()
+        # フォルダ設定グループ
+        folder_group = QGroupBox("フォルダ設定")
+        folder_layout = QVBoxLayout()
 
-        # Pingボタン
-        self.ping_button = QPushButton("接続確認")
-        self.ping_button.clicked.connect(self.operations.action_ping)
-        operations_layout.addWidget(self.ping_button)
+        # ドキュメントからディレクトリ読み込みボタン
+        self.load_dir_button = QPushButton("ドキュメントから保存先を読み込み")
+        self.load_dir_button.clicked.connect(self.operations.load_directory_from_metadata)
+        folder_layout.addWidget(self.load_dir_button)
 
         # ディレクトリ設定欄
         dir_label = QLabel("画像ディレクトリ:")
-        operations_layout.addWidget(dir_label)
+        folder_layout.addWidget(dir_label)
 
         # ディレクトリ入力とフォルダ選択ボタンを横に配置
         dir_layout = QHBoxLayout()
         self.dir_edit = QLineEdit()
+        self.dir_edit.textEdited.connect(self.on_directory_changed)
         dir_layout.addWidget(self.dir_edit)
 
         self.browse_button = QPushButton("...")
@@ -64,30 +67,48 @@ class BLTDocker(DockWidget):
         self.browse_button.clicked.connect(self.browse_directory)
         dir_layout.addWidget(self.browse_button)
 
-        operations_layout.addLayout(dir_layout)
+        folder_layout.addLayout(dir_layout)
+
+        folder_group.setLayout(folder_layout)
+        layout.addWidget(folder_group)
+
+        # 接続確認グループ
+        ping_group = QGroupBox("接続確認")
+        ping_layout = QVBoxLayout()
+
+        self.ping_button = QPushButton("接続確認")
+        self.ping_button.clicked.connect(self.operations.action_ping)
+        ping_layout.addWidget(self.ping_button)
+
+        ping_group.setLayout(ping_layout)
+        layout.addWidget(ping_group)
+
+        # レイヤー送受信グループ
+        transfer_group = QGroupBox("レイヤー送受信")
+        transfer_layout = QVBoxLayout()
 
         # レイヤー構造送信ボタン
-        self.push_structure_button = QPushButton("レイヤー構造を送信")
+        self.push_structure_button = QPushButton("Blenderにレイヤー構造を送信")
         self.push_structure_button.clicked.connect(self.operations.action_push_structure)
-        operations_layout.addWidget(self.push_structure_button)
+        transfer_layout.addWidget(self.push_structure_button)
 
         # 画像読み込みボタン
         self.load_images_button = QPushButton("Blenderから画像を読み込み")
         self.load_images_button.clicked.connect(self.operations.action_load_images)
-        operations_layout.addWidget(self.load_images_button)
+        transfer_layout.addWidget(self.load_images_button)
 
-        operations_group.setLayout(operations_layout)
-        layout.addWidget(operations_group)
-        
+        transfer_group.setLayout(transfer_layout)
+        layout.addWidget(transfer_group)
+
         # デバッグ設定
         debug_group = QGroupBox("デバッグ")
         debug_layout = QVBoxLayout()
-        
+
         # debugpyボタン
         self.debugpy_button = QPushButton("デバッガーを起動 (Port 5678)")
         self.debugpy_button.clicked.connect(self.operations.action_run_debugpy)
         debug_layout.addWidget(self.debugpy_button)
-        
+
         debug_group.setLayout(debug_layout)
         layout.addWidget(debug_group)
 
@@ -104,11 +125,6 @@ class BLTDocker(DockWidget):
 
     def setup_operations(self):
         """Operationsの設定"""
-        # UI値取得コールバック
-        self.operations.set_ui_getter("host", lambda: self.host_edit.text())
-        self.operations.set_ui_getter("port", lambda: self.port_spinbox.value())
-        self.operations.set_ui_getter("directory", lambda: self.dir_edit.text())
-        
         # UI値設定コールバック
         self.operations.set_ui_setter("host", lambda value: self.host_edit.setText(value))
         self.operations.set_ui_setter("port", lambda value: self.port_spinbox.setValue(value))
@@ -117,9 +133,17 @@ class BLTDocker(DockWidget):
         # ログ出力をUIに接続
         self.operations.log = self.add_log
 
-        # デフォルトディレクトリを設定（setterを使用）
-        if hasattr(self.operations, 'default_directory') and self.operations.default_directory:
-            self.operations.set_ui_value("directory", self.operations.default_directory)
+    def on_host_changed(self, text: str):
+        """ホストが変更されたときの処理"""
+        self.operations.set_ui_value("host", text)
+
+    def on_port_changed(self, value: int):
+        """ポートが変更されたときの処理"""
+        self.operations.set_ui_value("port", value)
+
+    def on_directory_changed(self, text: str):
+        """ディレクトリが変更されたときの処理"""
+        self.operations.set_ui_value("directory", text)
 
     def add_log(self, message: str, level: str = "INFO"):
         """ログメッセージを追加
@@ -153,8 +177,9 @@ class BLTDocker(DockWidget):
         )
         if directory:
             self.dir_edit.setText(directory)
-            # メタデータに保存
-            self.operations._save_directory_to_metadata(directory)
+            self.on_directory_changed(directory)
+            self.operations.save_directory_to_metadata()
+
 
     def canvasChanged(self, canvas: Canvas):
         pass

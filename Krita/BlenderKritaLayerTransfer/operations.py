@@ -6,14 +6,16 @@ import asyncio
 import os
 from datetime import datetime
 from krita import Krita
-from PyKrita.krita import Document
+from PyKrita.krita import Document, Node
 from .rpc_client import BlenderRPCClient
 from layer_transfer import (
     ErrorInfo,
+    LayerNode,
     PingRequest,
     PushStructureRequest
 )
 import debugpy # type: ignore
+from .layer import LayerManager
 
 T = TypeVar('T')
 Ts = TypeVarTuple('Ts')
@@ -23,36 +25,39 @@ class Operations:
 
     def __init__(self):
         """初期化"""
-        self.ui_getters: Dict[str, Callable[[], Any]] = {}
+        self.ui_values: Dict[str, Any] = {}
         self.ui_setters: Dict[str, Callable[[Any], None]] = {}
         self.log: Callable[[str, str], None] = self._default_log
-        self._set_default_save_directory()
 
-    def _set_default_save_directory(self):
-        """デフォルトの保存ディレクトリを設定"""
+    def load_directory_from_metadata(self):
+        """メタデータから保存ディレクトリを読み込む"""
         try:
             app = Krita.instance()
-            if app:
-                doc = app.activeDocument()
-                if doc:
-                    # メタデータから保存ディレクトリを取得
-                    saved_dir = self._get_metadata_directory(doc)
-                    if saved_dir:
-                        self.default_directory = saved_dir
-                    elif doc.fileName():
-                        # メタデータがない場合はファイルパスからデフォルトを生成
-                        file_dir = os.path.dirname(doc.fileName())
-                        default_dir = os.path.join(file_dir, "layers")
-                        self.default_directory = default_dir
-                    else:
-                        self.default_directory = ""
-                else:
-                    self.default_directory = ""
+            if not app:
+                self.log("Kritaインスタンスが取得できません", "WARNING")
+                return
+
+            doc = app.activeDocument()
+            if not doc:
+                self.log("アクティブなドキュメントがありません", "WARNING")
+                return
+
+            # メタデータから保存ディレクトリを取得
+            saved_dir = self._get_metadata_directory(doc)
+            if saved_dir:
+                self.set_ui_value("directory", saved_dir)
+                self.log(f"ドキュメントからディレクトリを読み込み: {saved_dir}", "SUCCESS")
+            elif doc.fileName():
+                # メタデータがない場合はファイルパスからデフォルトを生成
+                file_dir = os.path.dirname(doc.fileName())
+                default_dir = os.path.join(file_dir, "layers")
+                self.set_ui_value("directory", default_dir)
+                self.log(f"デフォルトディレクトリを設定: {default_dir}", "INFO")
             else:
-                self.default_directory = ""
+                self.log("ドキュメントにファイルパスが保存されていませんでした", "WARNING")
+
         except Exception as e:
-            self.default_directory = ""
-            self.log(f"デフォルトディレクトリ設定失敗: {str(e)}", "WARNING")
+            self.log(f"ディレクトリ読み込み失敗: {str(e)}", "ERROR")
 
     def _get_metadata_directory(self, doc: Document) -> Optional[str]:
         """ドキュメントのメタデータから保存ディレクトリを取得"""
@@ -71,7 +76,7 @@ class Operations:
                 data = json.loads(json_str)
                 return data.get("directory", None)
         except Exception:
-            pass
+            self.log("メタデータ取得失敗", "WARNING")
         return None
 
     def _set_metadata_directory(self, doc: Document, directory: str) -> bool:
@@ -106,9 +111,8 @@ class Operations:
         except Exception as e:
             self.log(f"メタデータ保存処理失敗: {str(e)}", "ERROR")
 
-    def set_ui_getter(self, name: str, getter: Callable[[], Any]):
-        """UI値取得用コールバックを設定"""
-        self.ui_getters[name] = getter
+    def save_directory_to_metadata(self):
+        self._save_directory_to_metadata(self.get_ui_value("directory", ""))
 
     def set_ui_setter(self, name: str, setter: Callable[[Any], None]):
         """UI値設定用コールバックを設定"""
@@ -116,11 +120,8 @@ class Operations:
 
     def get_ui_value(self, name: str, default: Any = None) -> Any:
         """UI値を取得"""
-        if name in self.ui_getters:
-            return self.ui_getters[name]()
-        # directoryの場合はデフォルトディレクトリを使用
-        if name == "directory" and hasattr(self, 'default_directory'):
-            return self.default_directory
+        if name in self.ui_values:
+            return self.ui_values[name]
         return default
 
     def set_ui_value(self, name: str, value: Any) -> bool:
@@ -133,6 +134,7 @@ class Operations:
         Returns:
             設定が成功したかどうか
         """
+        self.ui_values[name] = value
         if name in self.ui_setters:
             try:
                 self.ui_setters[name](value)
@@ -140,7 +142,7 @@ class Operations:
             except Exception as e:
                 self.log(f"UI値設定エラー ({name}): {str(e)}", "ERROR")
                 return False
-        return False
+        return True
 
     def _default_log(self, message: str, level: str = "INFO"):
         """デフォルトのログメッセージ出力
@@ -201,6 +203,20 @@ class Operations:
             self.log("ディレクトリが指定されていません", "ERROR")
             return
 
+        # 選択中のレイヤーを取得
+        from .layer import LayerManager
+        layer_manager = LayerManager()
+        selected_layer = layer_manager.get_selected_layer()
+
+        if not selected_layer:
+            self.log("レイヤーが選択されていません", "ERROR")
+            return
+
+        # グループレイヤーかチェック
+        if selected_layer.type() != "grouplayer":
+            self.log("選択されたレイヤーはグループレイヤーではありません", "ERROR")
+            return
+
         # ディレクトリをメタデータに保存
         self._save_directory_to_metadata(directory)
 
@@ -210,6 +226,72 @@ class Operations:
         self.log(f"レイヤー構造を収集中...", 'INFO')
         self.log(f"送信先: {host}:{port}", 'INFO')
         self.log(f"保存先: {directory}", 'INFO')
+
+        layer_manager = LayerManager()
+        layers = layer_manager.collect_layers(selected_layer)
+        if not layers:
+            self.log("レイヤーが見つかりません", "ERROR")
+            return
+
+        self.log(f"収集完了: {len(layers)}個のレイヤー", 'INFO')
+
+        # 画像レイヤーとマスクを収集
+        image_nodes = layer_manager.collect_image_layers_and_masks(selected_layer)
+        if not image_nodes:
+            self.log("エクスポートする画像レイヤーがありません", "WARNING")
+        else:
+            self.log(f"{len(image_nodes)}個の画像レイヤー/マスクをエクスポート中...", 'INFO')
+
+            # ディレクトリが存在しない場合は作成
+            if not os.path.exists(directory):
+                try:
+                    os.makedirs(directory, exist_ok=True)
+                    self.log(f"ディレクトリを作成: {directory}", 'INFO')
+                except Exception as e:
+                    self.log(f"ディレクトリ作成失敗: {str(e)}", "ERROR")
+                    return
+
+            # 各レイヤーをエクスポート
+            success_count = 0
+            skip_count = 0
+            exported_layers: list[Tuple[Node, str]] = []  # エクスポートに成功したレイヤー情報を保持
+
+            for node in image_nodes:
+                layer_id = node.uniqueId().toString()
+                layer_name = node.name()
+                export_path = os.path.join(directory, f"{layer_id}.png")
+
+                result = layer_manager.export_layer_to_path(layer_id, export_path)
+                if result is True:
+                    success_count += 1
+                    exported_layers.append((node, export_path))
+                    self.log(f"  エクスポート成功: {layer_name}", 'INFO')
+                elif result is None:
+                    skip_count += 1
+                    self.log(f"  スキップ: {layer_name} (画像なし)", 'INFO')
+                else:
+                    self.log(f"  エクスポート失敗: {layer_name}", 'ERROR')
+
+            self.log(f"エクスポート完了: {success_count}/{len(image_nodes)}個 (スキップ: {skip_count}個)", 'SUCCESS')
+
+            # エクスポートされた画像を一括でキャンバスサイズに拡張
+            if exported_layers:
+                self.log(f"{len(exported_layers)}個の画像をキャンバスサイズに拡張中...", 'INFO')
+
+                # 非同期タスクを作成して並列実行
+                async def extend_all():
+                    tasks = [
+                        layer_manager.extend_exported_layer_to_canvas_async(node, export_path)
+                        for node, export_path in exported_layers
+                    ]
+                    return await asyncio.gather(*tasks)
+
+                # 同期的に非同期処理を実行
+                loop = asyncio.get_event_loop()
+                results = loop.run_until_complete(extend_all())
+                extend_success = sum(1 for r in results if r)
+
+                self.log(f"拡張完了: {extend_success}/{len(exported_layers)}個", 'SUCCESS')
 
         def handle_success(result: Tuple[bool, List[ErrorInfo]]):
             success, errors = result
@@ -228,6 +310,7 @@ class Operations:
         self._run_async(
             self._push_structure_impl,
             directory,
+            layers,
             on_success=handle_success,
             on_error=handle_error
         )
@@ -282,23 +365,8 @@ class Operations:
         response = await client.ping(PingRequest())
         return  response.timestamp
 
-    async def _push_structure_impl(self, directory: str) -> Tuple[bool, List[ErrorInfo]]:
+    async def _push_structure_impl(self, directory: str, layers: list[LayerNode]) -> Tuple[bool, List[ErrorInfo]]:
         """レイヤー構造送信実装"""
-        from .layer import LayerManager
-
-        self.log("ドキュメントを取得中...", 'INFO')
-        layer_manager = LayerManager()
-        doc = layer_manager.get_active_document()
-        if not doc:
-            raise ValueError("アクティブなドキュメントがありません")
-
-        self.log("レイヤー構造を収集中...", 'INFO')
-        root_node = doc.rootNode()
-        layers = layer_manager.collect_layers(root_node)
-        if not layers:
-            raise ValueError("レイヤーが見つかりません")
-
-        self.log(f"収集完了: {len(layers)}個のレイヤー", 'INFO')
 
         self.log("Blenderに送信中...", 'INFO')
         client = self._get_client()

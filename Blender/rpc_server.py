@@ -29,7 +29,7 @@ except ImportError as e:
 # ログ設定
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format='%(asctime)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
 
@@ -44,37 +44,37 @@ _shutdown_event: Optional[asyncio.Event] = None
 def _run_server_thread(service_impl: BlenderBase, host: str, port: int, ready_event: threading.Event) -> None:
     """サーバー実行スレッド内部実装"""
     global _server_loop, _grpc_server, _shutdown_event
-    
+
     try:
         # 新しいイベントループを作成
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         _server_loop = loop
-        
+
         async def run_grpc_server():
             global _grpc_server, _shutdown_event
-            
+
             _grpc_server = grpclib.server.Server([service_impl])
             _shutdown_event = asyncio.Event()
-            
+
             # サーバーを開始
             await _grpc_server.start(host, port)
             logger.info(f"gRPCサーバーが開始されました: {host}:{port}")
-            
+
             # 準備完了を通知
             ready_event.set()
-            
+
             # 終了まで待機
             await _shutdown_event.wait()
-            
+
             # サーバーを停止
             _grpc_server.close()
             await _grpc_server.wait_closed()
             logger.info("gRPCサーバーが停止されました")
-        
+
         # サーバーを実行
         loop.run_until_complete(run_grpc_server())
-        
+
     except Exception as e:
         logger.error(f"サーバースレッドでエラー: {e}")
         ready_event.set()  # エラーでも通知して無限待機を防ぐ
@@ -102,14 +102,14 @@ def start_server(
         bool: 起動成功時True
     """
     global _server_thread
-    
+
     # 既に起動している場合
     if is_server_running():
         logger.warning("サーバーは既に起動しています")
         return False
-    
+
     ready_event = threading.Event()
-    
+
     # スレッドを作成・開始
     _server_thread = threading.Thread(
         target=_run_server_thread,
@@ -117,17 +117,17 @@ def start_server(
         daemon=True
     )
     _server_thread.start()
-    
+
     # サーバー起動を待つ
     if not ready_event.wait(timeout=10.0):
         logger.error("サーバーの起動がタイムアウトしました")
         return False
-    
+
     # サーバーが正常に起動したかチェック
     if not is_server_running():
         logger.error("サーバーの起動に失敗しました")
         return False
-    
+
     return True
 
 
@@ -138,26 +138,26 @@ def stop_server() -> bool:
         bool: 停止成功時True
     """
     global _server_thread, _server_loop, _grpc_server, _shutdown_event
-    
+
     if not is_server_running():
         logger.warning("起動しているサーバーがありません")
         return False
-    
+
     try:
         # シャットダウンイベントをセット
         if _shutdown_event and _server_loop:
             _server_loop.call_soon_threadsafe(_shutdown_event.set)
-        
+
         # スレッドの終了を待つ
         if _server_thread:
             _server_thread.join(timeout=5.0)
             if _server_thread.is_alive():
                 logger.warning("サーバースレッドの停止がタイムアウトしました")
                 return False
-        
+
         logger.info("サーバーが正常に停止されました")
         return True
-        
+
     except Exception as e:
         logger.error(f"サーバー停止中にエラー: {e}")
         return False

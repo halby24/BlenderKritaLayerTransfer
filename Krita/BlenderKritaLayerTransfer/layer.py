@@ -7,6 +7,7 @@ from PyKrita.krita import *
 from typing import List, Optional
 import os
 import subprocess
+import asyncio
 
 from layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
 from .context import ctx
@@ -24,6 +25,13 @@ class LayerManager:
     def get_active_document(self):
         """アクティブなドキュメントを取得"""
         return self.krita_instance.activeDocument()
+
+    def get_selected_layer(self) -> Optional[Node]:
+        """現在選択されているレイヤーを取得"""
+        doc = self.get_active_document()
+        if not doc:
+            return None
+        return doc.activeNode()
 
     def collect_layers(self, node: Node):
         """ノードを再帰的に収集してLayerTree構造を作成"""
@@ -142,7 +150,62 @@ class LayerManager:
                 return found
         return None
 
-    def export_layer_to_path(self, layer_id: str, export_path: str) -> bool:
+    def collect_image_layers_and_masks(self, node: Node) -> List[Node]:
+        """ノードを再帰的に探索してpaintlayerとtransparencymaskだけをピックアップ
+
+        Args:
+            node: 探索を開始するノード
+
+        Returns:
+            paintlayerとtransparencymaskのノードのリスト
+        """
+        result: List[Node] = []
+        children = node.childNodes()
+
+        for child in children:
+            child_type = child.type().lower()
+
+            # paintlayerまたはtransparencymaskの場合は追加
+            if child_type == "paintlayer" or child_type == "transparencymask":
+                result.append(child)
+
+            # グループレイヤーの場合は再帰的に探索
+            if child_type == "grouplayer":
+                result.extend(self.collect_image_layers_and_masks(child))
+
+        return result
+
+    async def extend_exported_layer_to_canvas_async(self, layer: Node, export_path: str) -> bool:
+        """エクスポートされたレイヤー画像をキャンバスサイズに拡張(非同期版)
+
+        Args:
+            layer: レイヤーノード
+            export_path: エクスポートされた画像のパス
+
+        Returns:
+            bool: 拡張成功時True
+        """
+        doc = self.get_active_document()
+        if not doc:
+            return False
+
+        layer_bounds = layer.bounds()
+        canvas_width = doc.width()
+        canvas_height = doc.height()
+
+        # 一時ファイルを作成して拡張処理
+        temp_extended_path = export_path.replace('.png', '_extended.png')
+        if await self.extend_layer_to_canvas_size_async(
+            export_path, temp_extended_path,
+            layer_bounds, canvas_width, canvas_height
+        ):
+            # 成功した場合は元ファイルを置き換え
+            os.replace(temp_extended_path, export_path)
+            self._log(f"Extended layer to canvas size: {export_path}")
+            return True
+        return False
+
+    def export_layer_to_path(self, layer_id: str, export_path: str) -> Optional[bool]:
         """レイヤーを指定されたパスにPNGファイルとしてエクスポート"""
         self._log(
             f"export_layer_to_path called with layer_id: {layer_id}, export_path: {export_path}"
@@ -182,9 +245,10 @@ class LayerManager:
                 f"Layer bounds for {layer_id}: x={bounds.x()}, y={bounds.y()}, w={bounds.width()}, h={bounds.height()}"
             )
 
+            # 境界が空(画像がない)の場合はスキップ
             if bounds.isEmpty():
-                self._log(f"ERROR: Layer has empty bounds: {layer_id}")
-                return False
+                self._log(f"SKIP: Layer has no content (empty bounds): {layer_id}")
+                return None  # Noneを返してスキップを明示
 
             # 現在のドキュメントを取得して解像度を取得
             doc = self.get_active_document()
@@ -231,23 +295,6 @@ class LayerManager:
             self._log(
                 f"Successfully exported layer {layer_id} to {export_path}, size: {file_size} bytes"
             )
-
-            # レイヤーサイズをキャンバスサイズに拡張
-            doc = self.get_active_document()
-            if doc:
-                layer_bounds = layer.bounds()  # QRect型として取得
-                canvas_width = doc.width()
-                canvas_height = doc.height()
-
-                # 一時ファイルを作成して拡張処理
-                temp_extended_path = export_path.replace('.png', '_extended.png')
-                if self.extend_layer_to_canvas_size(
-                    export_path, temp_extended_path,
-                    layer_bounds, canvas_width, canvas_height
-                ):
-                    # 成功した場合は元ファイルを置き換え
-                    os.replace(temp_extended_path, export_path)
-                    self._log(f"Extended layer to canvas size: {export_path}")
 
             return True
 
@@ -385,19 +432,25 @@ class LayerManager:
             # logger.error(f"Failed to set layer image: {e}")
             return False
 
-    def _run_imagemagick_command(self, cmd: List[str], operation_name: str) -> bool:
-        """ImageMagickコマンドを実行する共通処理"""
+    async def _run_imagemagick_command_async(self, cmd: List[str], operation_name: str) -> bool:
+        """ImageMagickコマンドを非同期で実行する共通処理"""
 
         try:
             self._log(f"Running ImageMagick command: {' '.join(cmd)}")
 
-            # コマンドを実行
-            _ = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=True
+            # コマンドを非同期で実行
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
             )
+            stdout, stderr = await process.communicate()
+
+            if process.returncode != 0:
+                self._log(f"ERROR: ImageMagick command failed with code {process.returncode}")
+                if stderr:
+                    self._log(f"STDERR: {stderr.decode()}")
+                return False
 
             # 出力ファイルが作成されたかチェック
             output_path = cmd[-1]  # 最後の引数が出力パス
@@ -409,17 +462,13 @@ class LayerManager:
                 self._log("ERROR: Output file was not created")
                 return False
 
-        except subprocess.CalledProcessError as e:
-            self._log(f"ERROR: ImageMagick command failed: {e}")
-            self._log(f"STDERR: {e.stderr}")
-            return False
         except Exception as e:
             self._log(f"ERROR: Failed to {operation_name}: {e}")
             return False
 
-    def extend_layer_to_canvas_size(self, input_image_path: str, output_image_path: str,
-                                   layer_bounds: QRect, canvas_width: int, canvas_height: int) -> bool:
-        """ImageMagickを使ってレイヤーサイズとboundからキャンバスサイズとの差分を透明ピクセルで埋める"""
+    async def extend_layer_to_canvas_size_async(self, input_image_path: str, output_image_path: str,
+                                                layer_bounds: QRect, canvas_width: int, canvas_height: int) -> bool:
+        """ImageMagickを使ってレイヤーサイズとboundからキャンバスサイズとの差分を透明ピクセルで埋める(非同期版)"""
         # ImageMagickのconvertコマンドを構築
         magick_convert = os.path.join(ctx.get('image_magic_path', ''), "magick.exe")
 
@@ -437,11 +486,11 @@ class LayerManager:
             output_image_path
         ]
 
-        return self._run_imagemagick_command(cmd, "extended layer to canvas size")
+        return await self._run_imagemagick_command_async(cmd, "extended layer to canvas size")
 
-    def crop_canvas_to_layer_bounds(self, input_image_path: str, output_image_path: str,
-                                   layer_bounds: QRect) -> bool:
-        """ImageMagickを使ってキャンバスサイズからレイヤーのboundsに基づいてクロップする"""
+    async def crop_canvas_to_layer_bounds_async(self, input_image_path: str, output_image_path: str,
+                                                layer_bounds: QRect) -> bool:
+        """ImageMagickを使ってキャンバスサイズからレイヤーのboundsに基づいてクロップする(非同期版)"""
         # ImageMagickのconvertコマンドを構築
         magick_convert = os.path.join(ctx.get('image_magic_path', ''), "magick.exe")
 
@@ -457,4 +506,4 @@ class LayerManager:
             output_image_path
         ]
 
-        return self._run_imagemagick_command(cmd, "cropped canvas to layer bounds")
+        return await self._run_imagemagick_command_async(cmd, "cropped canvas to layer bounds")
