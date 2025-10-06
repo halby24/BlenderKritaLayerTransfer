@@ -6,10 +6,9 @@ Blender用RPCサービスの実装
 
 import sys
 import logging
+import time
 from pathlib import Path
 from typing import List, Optional
-
-from layer_transfer import PushStructureRequest, SetDirectoryRequest
 
 # APIディレクトリのパスを追加
 api_dir = Path(__file__).parent.parent / "API" / "gen" / "python"
@@ -18,8 +17,13 @@ sys.path.insert(0, str(api_dir))
 try:
     from layer_transfer import (
         BlenderBase,
-        SetDirectoryResponse,
+        PingRequest,
+        PingResponse,
+        PushStructureRequest,
         PushStructureResponse,
+        SaveAllImagesRequest,
+        SaveAllImagesResponse,
+        LayerNode,
         ErrorInfo
     )
 except ImportError as e:
@@ -37,64 +41,44 @@ class BlenderService(BlenderBase):
         super().__init__()
         self.working_directory: Optional[str] = None
 
-    async def set_directory(self, set_directory_request: SetDirectoryRequest) -> SetDirectoryResponse:
-        """作業ディレクトリを設定"""
-        try:
-            directory = set_directory_request.directory
-            logger.info(f"ディレクトリ設定: {directory}")
-
-            # ディレクトリの存在確認
-            path = Path(directory)
-            if not path.exists():
-                logger.error(f"ディレクトリが存在しません: {directory}")
-                return SetDirectoryResponse(success=False)
-
-            if not path.is_dir():
-                logger.error(f"パスがディレクトリではありません: {directory}")
-                return SetDirectoryResponse(success=False)
-
-            self.working_directory = str(path.resolve())
-            logger.info(f"作業ディレクトリを設定しました: {self.working_directory}")
-            return SetDirectoryResponse(success=True)
-
-        except Exception as e:
-            logger.error(f"ディレクトリ設定エラー: {e}")
-            return SetDirectoryResponse(success=False)
+    async def ping(self, ping_request: PingRequest) -> PingResponse:
+        """Pingリクエストを処理"""
+        return PingResponse(
+            timestamp=int(time.time() * 1000)  # ミリ秒単位のタイムスタンプ
+        )
 
     async def push_structure(self, push_structure_request: PushStructureRequest) -> PushStructureResponse:
         """レイヤー構造を受信して処理"""
         try:
             layers = push_structure_request.structure
+            directory = push_structure_request.directory
             logger.info(f"レイヤー構造受信: {len(layers)}個のレイヤー")
+            logger.info(f"ディレクトリ: {directory}")
 
-            operations: List[LayerOperationResult] = []
             errors: List[ErrorInfo] = []
 
-            # 各レイヤーをログ出力（ダミー処理）
+            # 各レイヤーを再帰的に処理
+            def process_layer(layer: LayerNode, level: int = 0):
+                indent = "  " * level
+                logger.info(f"{indent}レイヤー: {layer.name}")
+                logger.info(f"{indent}  ID: {layer.id}")
+                logger.info(f"{indent}  タイプ: {layer.layer_type}")
+                logger.info(f"{indent}  可視性: {layer.visible}")
+                logger.info(f"{indent}  不透明度: {layer.opacity}")
+                logger.info(f"{indent}  ブレンドモード: {layer.blend_mode}")
+                
+                if layer.mask:
+                    logger.info(f"{indent}  マスク: ID={layer.mask.id}, enabled={layer.mask.enabled}, linked={layer.mask.linked}")
+                
+                # 子レイヤーを処理
+                for child in layer.children:
+                    process_layer(child, level + 1)
+
             for layer in layers:
-                logger.info(f"  レイヤー: {layer.name}")
-                logger.info(f"    ID: {layer.id}")
-                logger.info(f"    タイプ: {layer.type}")
-                logger.info(f"    可視性: {layer.visible}")
-                logger.info(f"    不透明度: {layer.opacity}")
-
-                if layer.parent_id:
-                    logger.info(f"    親ID: {layer.parent_id}")
-
-                # ダミーの操作結果を追加
-                operations.append(
-                    LayerOperationResult(
-                        layer_id=layer.id,
-                        operation="create",
-                        success=True,
-                        message=f"レイヤー '{layer.name}' を作成しました"
-                    )
-                )
+                process_layer(layer)
 
             return PushStructureResponse(
                 success=True,
-                received_layer_count=len(layers),
-                operations=operations,
                 errors=errors
             )
 
@@ -102,13 +86,35 @@ class BlenderService(BlenderBase):
             logger.error(f"レイヤー構造処理エラー: {e}")
             return PushStructureResponse(
                 success=False,
-                received_layer_count=0,
-                operations=[],
                 errors=[
                     ErrorInfo(
                         code="INTERNAL_ERROR",
                         message=str(e),
-                        layer_id=""
+                        details=""
+                    )
+                ]
+            )
+
+    async def save_all_images(self, save_all_images_request: SaveAllImagesRequest) -> SaveAllImagesResponse:
+        """すべての画像を保存"""
+        try:
+            logger.info("すべての画像を保存")
+            
+            # TODO: 実際の画像保存処理を実装
+            
+            return SaveAllImagesResponse(
+                success=True,
+                errors=[]
+            )
+        except Exception as e:
+            logger.error(f"画像保存エラー: {e}")
+            return SaveAllImagesResponse(
+                success=False,
+                errors=[
+                    ErrorInfo(
+                        code="SAVE_ERROR",
+                        message=str(e),
+                        details=""
                     )
                 ]
             )

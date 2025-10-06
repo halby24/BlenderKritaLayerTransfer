@@ -1,12 +1,13 @@
 {
     "python.analysis.stubPath": "typings",
-    "python.analysis.useLibraryCodeForTypes": false,
+    "python.analysis.useLibraryCodeForTypes": true,
     "python.analysis.extraPaths": [
         "${env:APPDATA}/Blender Foundation/Blender/4.5/extensions/blender_org",
         "${workspaceFolder}/API/gen/python",
         "C:/Program Files/Krita (x64)/lib/site-packages",
         "C:/Program Files/Krita (x64)/lib/krita-python-libs"
     ],
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
     "blender.environmentVariables": {
         "PYTHONPATH": "${workspaceFolder}\\.venv\\Lib\\site-packages;${workspaceFolder}\\API\\gen\\python",
     },

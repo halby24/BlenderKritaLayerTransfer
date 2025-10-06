@@ -7,10 +7,12 @@ requires-python = ">=3.13"
 dependencies = [
     "betterproto[compiler]>=2.0.0b7",
     "blender-stubs>=3.12.27",
+    "debugpy>=1.8.17",
     "fake-bpy-module>=20250919",
     "grpcio>=1.75.1",
     "grpcio-tools>=1.75.1",
     "mypy-protobuf>=3.6.0",
     "pyqt5-stubs>=5.15.6.0",
+    "typing-extensions>=4.15.0",
     "websockets>=15.0.1",
 ]

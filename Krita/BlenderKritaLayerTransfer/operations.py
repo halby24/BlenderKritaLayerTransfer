@@ -1,136 +1,273 @@
 """Krita側の操作処理"""
 
-from typing import List, Optional, Tuple, Callable, Any, Dict
+from typing import List, Optional, Tuple, Callable, Any, Dict, TypeVar, Coroutine
+from typing_extensions import TypeVarTuple, Unpack
 import asyncio
-from PyQt5.QtCore import QThread, pyqtSignal
-from krita import Krita, Node
-from .rpc_client_final import BlenderRPCClient
+import os
+from datetime import datetime
+from krita import Krita
+from PyKrita.krita import Document
+from .rpc_client import BlenderRPCClient
 from layer_transfer import (
-    LayerNode,
     ErrorInfo,
     PingRequest,
-    PushStructureRequest,
-    SaveAllImagesRequest,
-    LayerType,
-    BlendMode
+    PushStructureRequest
 )
+import debugpy # type: ignore
 
-class RPCWorker(QThread):
-    """RPC実行用のワーカースレッド"""
-    result_ready = pyqtSignal(object)
-    error_occurred = pyqtSignal(str)
-    log_message = pyqtSignal(str)
-
-    def __init__(self, func: Callable, *args, **kwargs):
-        super().__init__()
-        self.func = func
-        self.args = args
-        self.kwargs = kwargs
-
-    def run(self):
-        """非同期関数を実行"""
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            result = loop.run_until_complete(self.func(*self.args, **self.kwargs))
-            self.result_ready.emit(result)
-        except Exception as e:
-            self.error_occurred.emit(str(e))
-        finally:
-            loop.close()
-
+T = TypeVar('T')
+Ts = TypeVarTuple('Ts')
 
 class Operations:
     """Krita-Blender間の操作を管理"""
 
     def __init__(self):
         """初期化"""
-        self.worker: Optional[RPCWorker] = None
-        self.log_callback: Optional[Callable[[str], None]] = None
         self.ui_getters: Dict[str, Callable[[], Any]] = {}
+        self.ui_setters: Dict[str, Callable[[Any], None]] = {}
+        self.log: Callable[[str, str], None] = self._default_log
+        self._set_default_save_directory()
 
-    def set_log_callback(self, callback: Callable[[str], None]):
-        """ログ出力用コールバックを設定"""
-        self.log_callback = callback
+    def _set_default_save_directory(self):
+        """デフォルトの保存ディレクトリを設定"""
+        try:
+            app = Krita.instance()
+            if app:
+                doc = app.activeDocument()
+                if doc:
+                    # メタデータから保存ディレクトリを取得
+                    saved_dir = self._get_metadata_directory(doc)
+                    if saved_dir:
+                        self.default_directory = saved_dir
+                    elif doc.fileName():
+                        # メタデータがない場合はファイルパスからデフォルトを生成
+                        file_dir = os.path.dirname(doc.fileName())
+                        default_dir = os.path.join(file_dir, "layers")
+                        self.default_directory = default_dir
+                    else:
+                        self.default_directory = ""
+                else:
+                    self.default_directory = ""
+            else:
+                self.default_directory = ""
+        except Exception as e:
+            self.default_directory = ""
+            self.log(f"デフォルトディレクトリ設定失敗: {str(e)}", "WARNING")
+
+    def _get_metadata_directory(self, doc: Document) -> Optional[str]:
+        """ドキュメントのメタデータから保存ディレクトリを取得"""
+        try:
+            # Kritaのメタデータからディレクトリを取得
+            # メタデータキー: "blt_save_directory"
+            annotation = doc.annotation("blt_save_directory")
+            if annotation:
+                import json
+                raw_data = annotation.data()
+                # bytesの場合はデコードしてからjson.loads
+                if isinstance(raw_data, bytes):
+                    json_str = raw_data.decode('utf-8')
+                else:
+                    json_str = str(raw_data)
+                data = json.loads(json_str)
+                return data.get("directory", None)
+        except Exception:
+            pass
+        return None
+
+    def _set_metadata_directory(self, doc: Document, directory: str) -> bool:
+        """ドキュメントのメタデータに保存ディレクトリを設定"""
+        try:
+            import json
+            from PyQt5.QtCore import QByteArray
+
+            # メタデータを作成
+            data = {"directory": directory}
+            json_str = json.dumps(data)
+
+            # アノテーションとして保存
+            doc.setAnnotation("blt_save_directory",
+                             "Blender Layer Transfer Save Directory",
+                             QByteArray(json_str.encode()))
+            return True
+        except Exception as e:
+            self.log(f"メタデータ保存失敗: {str(e)}", "ERROR")
+            return False
+
+    def _save_directory_to_metadata(self, directory: str):
+        """現在のディレクトリをメタデータに保存"""
+        try:
+            app = Krita.instance()
+            if app:
+                doc = app.activeDocument()
+                if doc:
+                    success = self._set_metadata_directory(doc, directory)
+                    if success:
+                        self.log(f"ディレクトリをメタデータに保存: {directory}", "INFO")
+        except Exception as e:
+            self.log(f"メタデータ保存処理失敗: {str(e)}", "ERROR")
 
     def set_ui_getter(self, name: str, getter: Callable[[], Any]):
         """UI値取得用コールバックを設定"""
         self.ui_getters[name] = getter
 
+    def set_ui_setter(self, name: str, setter: Callable[[Any], None]):
+        """UI値設定用コールバックを設定"""
+        self.ui_setters[name] = setter
+
     def get_ui_value(self, name: str, default: Any = None) -> Any:
         """UI値を取得"""
         if name in self.ui_getters:
             return self.ui_getters[name]()
+        # directoryの場合はデフォルトディレクトリを使用
+        if name == "directory" and hasattr(self, 'default_directory'):
+            return self.default_directory
         return default
 
-    def log(self, message: str):
-        """ログメッセージを出力"""
-        if self.log_callback:
-            self.log_callback(message)
+    def set_ui_value(self, name: str, value: Any) -> bool:
+        """UI値を設定
 
-    def is_busy(self) -> bool:
-        """処理中かどうかを確認"""
-        return self.worker is not None and self.worker.isRunning()
+        Args:
+            name: 設定対象のUI要素名
+            value: 設定する値
 
-    def cleanup(self):
-        """ワーカースレッドをクリーンアップ"""
-        if self.worker and self.worker.isRunning():
-            self.worker.quit()
-            self.worker.wait()
+        Returns:
+            設定が成功したかどうか
+        """
+        if name in self.ui_setters:
+            try:
+                self.ui_setters[name](value)
+                return True
+            except Exception as e:
+                self.log(f"UI値設定エラー ({name}): {str(e)}", "ERROR")
+                return False
+        return False
+
+    def _default_log(self, message: str, level: str = "INFO"):
+        """デフォルトのログメッセージ出力
+
+        Args:
+            message: ログメッセージ
+            level: ログレベル (INFO, ERROR, SUCCESS, WARNING)
+        """
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        formatted_msg = f"[{timestamp}] [{level}] {message}"
+        print(formatted_msg)
+
+    def _run_async(self,
+                   async_func: Callable[[Unpack[Ts]], Coroutine[Any, Any, T]],
+                   *args: Unpack[Ts],
+                   on_success: Optional[Callable[[T], None]] = None,
+                   on_error: Optional[Callable[[Exception], None]] = None) -> None:
+        """非同期関数を同期的に実行する共通処理"""
+        loop: asyncio.AbstractEventLoop | None = None
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            result = loop.run_until_complete(async_func(*args))
+            if on_success:
+                on_success(result)
+            else:
+                self.log(f"完了: {result}", "SUCCESS")
+        except Exception as e:
+            import traceback
+            if on_error:
+                on_error(e)
+            else:
+                self.log(f"エラーが発生しました: {str(e)}", "ERROR")
+                if hasattr(e, '__traceback__'):
+                    self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
+        finally:
+            if loop is not None:
+                loop.close()
 
     # UI用のアクション関数
     def action_ping(self):
         """Pingアクション"""
-        if self.is_busy():
-            self.log("エラー: 別の処理が実行中です")
-            return
+        host = self.get_ui_value("host", "localhost")
+        port = self.get_ui_value("port", 50051)
 
-        self.log("Ping送信中...")
-        self._execute_async(self._ping_impl, "test ping")
+        self.log(f"Ping送信中... ({host}:{port})", 'INFO')
+        self._run_async(
+            self._ping_impl,
+            "test ping",
+            on_success=lambda result: self.log(f"Ping成功: タイムスタンプ {result}", "SUCCESS"),
+            on_error=lambda e: self.log(f"Ping失敗: {str(e)}", "ERROR")
+        )
 
     def action_push_structure(self):
         """レイヤー構造送信アクション"""
-        if self.is_busy():
-            self.log("エラー: 別の処理が実行中です")
-            return
-
         directory = self.get_ui_value("directory", "")
         if not directory:
-            self.log("エラー: ディレクトリを入力してください")
+            self.log("ディレクトリが指定されていません", "ERROR")
             return
 
-        self.log(f"レイヤー構造送信中... (ディレクトリ: {directory})")
-        self._execute_async(self._push_structure_impl, directory)
+        # ディレクトリをメタデータに保存
+        self._save_directory_to_metadata(directory)
+
+        host = self.get_ui_value("host", "localhost")
+        port = self.get_ui_value("port", 50051)
+
+        self.log(f"レイヤー構造を収集中...", 'INFO')
+        self.log(f"送信先: {host}:{port}", 'INFO')
+        self.log(f"保存先: {directory}", 'INFO')
+
+        def handle_success(result: Tuple[bool, List[ErrorInfo]]):
+            success, errors = result
+            if success:
+                self.log("レイヤー構造の送信に成功しました", "SUCCESS")
+            else:
+                self.log("レイヤー構造の送信に失敗しました", "ERROR")
+                for error in errors:
+                    self.log(f"  - {error.code}: {error.message}", "ERROR")
+
+        def handle_error(e: Exception):
+            import traceback
+            self.log(f"レイヤー構造の送信中にエラーが発生: {str(e)}", "ERROR")
+            self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
+
+        self._run_async(
+            self._push_structure_impl,
+            directory,
+            on_success=handle_success,
+            on_error=handle_error
+        )
 
     def action_load_images(self):
         """画像読み込みアクション"""
-        if self.is_busy():
-            self.log("エラー: 別の処理が実行中です")
-            return
-
-        directory = self.get_ui_value("load_directory", "")
+        directory = self.get_ui_value("directory", "")  # directoryを使用
         if not directory:
-            self.log("エラー: 保存先ディレクトリを入力してください")
+            self.log("保存先ディレクトリが指定されていません", "ERROR")
             return
 
-        self.log(f"Blenderに画像保存をリクエスト中: {directory}")
-        self._execute_async(self._save_and_load_images_impl, directory)
+        host = self.get_ui_value("host", "localhost")
+        port = self.get_ui_value("port", 50051)
 
-    # 内部実装
-    def _execute_async(self, func: Callable, *args, **kwargs):
-        """非同期処理を実行"""
-        self.worker = RPCWorker(func, *args, **kwargs)
-        self.worker.result_ready.connect(self._handle_result)
-        self.worker.error_occurred.connect(self._handle_error)
-        self.worker.start()
+        self.log(f"Blenderから画像を読み込み中...", 'INFO')
+        self.log(f"接続先: {host}:{port}", 'INFO')
+        self.log(f"読み込み元: {directory}", 'INFO')
 
-    def _handle_result(self, result):
-        """結果を処理"""
-        self.log(f"結果: {result}")
+        # TODO: _save_and_load_images_implの実装後に同様の処理を追加
+        self.log("この機能は現在実装中です", "WARNING")
 
-    def _handle_error(self, error: str):
-        """エラーを処理"""
-        self.log(f"エラー: {error}")
+    def action_run_debugpy(self):
+        """debugpyデバッガーを起動"""
+        debug_port = 5678  # デフォルトのデバッグポート
+
+        try:
+            # 既にリスナーが起動しているかチェック
+            debugpy.listen(("localhost", debug_port))
+            self.log(f"デバッガーを起動しました (ポート: {debug_port})", "SUCCESS")
+            self.log("VSCode等からアタッチ待機中...", "INFO")
+
+            # 必要に応じてブレークポイントで待機
+            debugpy.wait_for_client()  # クライアント接続まで待機する場合
+        except RuntimeError as e:
+            if "already listening" in str(e).lower():
+                self.log(f"デバッガーは既に起動しています (ポート: {debug_port})", "WARNING")
+            else:
+                self.log(f"デバッガー起動エラー: {str(e)}", "ERROR")
+        except Exception as e:
+            self.log(f"デバッガー起動に失敗しました: {str(e)}", "ERROR")
 
     def _get_client(self) -> BlenderRPCClient:
         """RPCクライアントを取得"""
@@ -147,87 +284,23 @@ class Operations:
 
     async def _push_structure_impl(self, directory: str) -> Tuple[bool, List[ErrorInfo]]:
         """レイヤー構造送信実装"""
-        layers = self._extract_layer_structure()
-        if not layers:
+        from .layer import LayerManager
+
+        self.log("ドキュメントを取得中...", 'INFO')
+        layer_manager = LayerManager()
+        doc = layer_manager.get_active_document()
+        if not doc:
             raise ValueError("アクティブなドキュメントがありません")
 
+        self.log("レイヤー構造を収集中...", 'INFO')
+        root_node = doc.rootNode()
+        layers = layer_manager.collect_layers(root_node)
+        if not layers:
+            raise ValueError("レイヤーが見つかりません")
+
+        self.log(f"収集完了: {len(layers)}個のレイヤー", 'INFO')
+
+        self.log("Blenderに送信中...", 'INFO')
         client = self._get_client()
         response = await client.push_structure(PushStructureRequest(structure=layers, directory=directory))
         return response.success, response.errors
-
-    async def _save_and_load_images_impl(self, directory: str) -> Tuple[bool, List[str]]:
-        """画像保存・読み込み実装"""
-        client = self._get_client()
-        response = await client.save_all_images(SaveAllImagesRequest())
-        success = response.success
-        errors = response.errors
-
-        if not success:
-            error_msg = "\n".join([f"{e.code}: {e.message}" for e in errors])
-            raise RuntimeError(f"画像保存に失敗: {error_msg}")
-
-        # TODO: Kritaに画像を読み込む処理を実装
-        return success, saved_paths
-
-    # Kritaレイヤー処理
-    def _extract_layer_structure(self) -> List[LayerNode]:
-        """Kritaからレイヤー構造を抽出"""
-        app = Krita.instance()
-        doc = app.activeDocument()
-
-        if not doc:
-            return []
-
-        root_node = doc.rootNode()
-        return self._node_to_layer_nodes(root_node)
-
-    def _node_to_layer_nodes(self, node: Node) -> List[LayerNode]:
-        """KritaのNodeをLayerNodeに変換"""
-        layers: list[LayerNode] = []
-
-        for child in node.childNodes():
-            layer_node = LayerNode(
-                id=child.uniqueId().toString(),
-                name=child.name(),
-                layer_type=self._get_layer_type_enum(child),
-                visible=child.visible(),
-                opacity=child.opacity() / 255.0,
-                blend_mode=self._get_blend_mode_enum(child.blendingMode()),
-                children=[]  # 子レイヤーは後で設定
-            )
-            layers.append(layer_node)
-
-            # 子レイヤーを再帰的に処理
-            if child.childNodes():
-                layer_node.children = self._node_to_layer_nodes(child)
-
-        return layers
-
-    def _get_layer_type_enum(self, node: Node) -> LayerType:
-        """ノードタイプをLayerType enumに変換"""
-        node_type = node.type()
-        type_mapping = {
-            "paintlayer": LayerType.PAINT,
-            "grouplayer": LayerType.GROUP,
-            "filllayer": LayerType.FILL
-        }
-        return type_mapping.get(node_type, LayerType.UNSPECIFIED)
-
-    def _get_blend_mode_enum(self, blend_mode: str) -> BlendMode:
-        """ブレンドモードをBlendMode enumに変換"""
-        blend_mapping = {
-            "normal": BlendMode.NORMAL,
-            "multiply": BlendMode.MULTIPLY,
-            "screen": BlendMode.SCREEN,
-            "overlay": BlendMode.OVERLAY,
-            "soft_light": BlendMode.SOFT_LIGHT,
-            "hard_light": BlendMode.HARD_LIGHT,
-            "color_dodge": BlendMode.COLOR_DODGE,
-            "color_burn": BlendMode.COLOR_BURN,
-            "darken": BlendMode.DARKEN,
-            "lighten": BlendMode.LIGHTEN,
-            "add": BlendMode.ADD,
-            "subtract": BlendMode.SUBTRACT,
-            "difference": BlendMode.DIFFERENCE
-        }
-        return blend_mapping.get(blend_mode.lower(), BlendMode.NORMAL)

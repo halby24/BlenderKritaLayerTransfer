@@ -10,11 +10,12 @@ class BLTExtension(Extension):
     def __init__(self, parent: Optional[QObject]):
         # これは親クラスを初期化します。サブクラス化の際に重要です。
         super().__init__(parent)
-        
+
         # ImageMagickパスを設定
         current_dir = os.path.dirname(os.path.abspath(__file__))
         imagemagick_path = os.path.join(current_dir, "bin")
         ctx.set('image_magic_path', imagemagick_path)
+
 
     def setup(self):
         pass

@@ -146,8 +146,7 @@ def stop_server() -> bool:
     try:
         # シャットダウンイベントをセット
         if _shutdown_event and _server_loop:
-            future = asyncio.run_coroutine_threadsafe(_shutdown_event.set(), _server_loop)
-            future.result(timeout=5.0)
+            _server_loop.call_soon_threadsafe(_shutdown_event.set)
         
         # スレッドの終了を待つ
         if _server_thread:
