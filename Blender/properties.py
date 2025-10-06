@@ -64,34 +64,6 @@ class RpcProperties(PropertyGroup):
         default=False
     )
 
-    # is_connected: BoolProperty(
-    #     name="Is Connected", description="接続状態", default=False
-    # )
-
-
-# class ExternalLayerItem(PropertyGroup):
-#     """Kritaレイヤー情報を保持するプロパティ"""
-
-#     layer_id: StringProperty(name="Layer ID", default="")
-#     layer_name: StringProperty(name="Layer Name", default="")
-#     visible: BoolProperty(name="Visible", default=True)
-#     opacity: IntProperty(name="Opacity", default=100, min=0, max=100)
-#     width: IntProperty(name="Width", default=0)
-#     height: IntProperty(name="Height", default=0)
-#     blend_mode: StringProperty(name="Blend Mode", default="normal")
-
-#     # 新しいフィールド
-#     layer_type: StringProperty(name="Layer Type", default="paintlayer")
-#     depth: IntProperty(name="Depth", default=0, min=0)
-#     locked: BoolProperty(name="Locked", default=False)
-#     pinned: BoolProperty(name="Pinned", default=False)
-#     x: IntProperty(name="X Position", default=0)
-#     y: IntProperty(name="Y Position", default=0)
-#     color_label: IntProperty(name="Color Label", default=0, min=0, max=255)
-#     position_in_parent: IntProperty(name="Position in Parent", default=0)
-#     has_mask: BoolProperty(name="Has Mask", default=False)
-
-
 class AddonProperties(PropertyGroup):
     """プロパティグループ：アドオンの設定を保持"""
 
