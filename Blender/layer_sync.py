@@ -4,7 +4,7 @@ import asyncio
 import bpy
 from bpy.types import Context, Image
 
-from layer_transfer import ErrorInfo, LayerNode, LayerType, BlendMode
+from layer_transfer import LayerNode, LayerType, BlendMode
 from .ucupaint_api import UcupaintApi
 
 # タイムアウト設定（秒）
@@ -77,7 +77,7 @@ def flatten_layers(layers: list[LayerNode]) -> list[Layer]:
     return result
 
 
-def create_layers(context: Context, layers: list[Layer], directory: str) -> tuple[int, list[ErrorInfo]]:
+def create_layers(context: Context, layers: list[Layer], directory: str) -> None:
     """平坦化されたレイヤー構造から直接ucupaintのレイヤー構造を構築
 
     Args:
@@ -86,56 +86,31 @@ def create_layers(context: Context, layers: list[Layer], directory: str) -> tupl
         directory: 画像ファイルディレクトリパス
 
     Returns:
-        (成功数, エラーリスト)
-    """
-    from layer_transfer import ErrorInfo
+        None（すべて成功時）
 
-    # Ucupaint有効化チェック
-    try:
-        _check_ucupaint_enabled()
-    except LayerSyncError as e:
-        print(f"⚠️ {e}")
-        # Ucupaint無効の場合は全体エラーとして返す
-        return 0, [ErrorInfo(
-            code="UCUPAINT_DISABLED",
-            message=str(e),
-            details=""
-        )]
+    Raises:
+        LayerSyncError: レイヤー作成失敗時（最初のエラーで即座にraise）
+        FileNotFoundError: 画像ファイル不在時
+        ValueError: 無効なファイルパス時
+    """
+    # Ucupaint有効化チェック（エラー時は即座にraise）
+    _check_ucupaint_enabled()
 
     ucupaint_api = UcupaintApi()
     expected_depth = 0
-    success_count = 0
-    errors: list[ErrorInfo] = []
 
     for layer in layers:
-        # layer_index = None
+        # エラー時は即座にraiseするため、try-exceptは削除
+        if layer.layer_type == LayerType.GROUP:
+            _create_group_layer(ucupaint_api, layer.name)
+            expected_depth += 1
+            print(f"✅ グループレイヤー '{layer.name}' 作成成功")
+        elif layer.layer_type == LayerType.PAINT:
+            _ = _create_paint_layer(ucupaint_api, context, layer, directory)
+            print(f"✅ レイヤー '{layer.name}' 作成成功")
 
-        try:
-            if layer.layer_type == LayerType.GROUP:
-                _create_group_layer(ucupaint_api, layer.name)
-                expected_depth += 1
-                success_count += 1
-                print(f"✅ グループレイヤー '{layer.name}' 作成成功")
-            elif layer.layer_type == LayerType.PAINT:
-                _ = _create_paint_layer(ucupaint_api, context, layer, directory)
-                success_count += 1
-                print(f"✅ レイヤー '{layer.name}' 作成成功")
-
-            if layer.depth < expected_depth:
-                ucupaint_api.move_layer(direction="UP", inout="OUT")
-
-        except LayerSyncError as e:
-            # レイヤー同期エラーをキャッチし、エラーリストに追加
-            error_info = ErrorInfo(
-                code="LAYER_CREATE_FAILED",
-                message=str(e),
-                details=f"レイヤー名: {layer.name}, ID: {layer.original_id}"
-            )
-            errors.append(error_info)
-            print(f"❌ レイヤー '{layer.name}' 作成失敗: {e}")
-            # 次のレイヤー処理を継続
-
-    return success_count, errors
+        if layer.depth < expected_depth:
+            ucupaint_api.move_layer(direction="UP", inout="OUT")
 
 
 def _validate_image_path(filepath: str, base_directory: str) -> bool:

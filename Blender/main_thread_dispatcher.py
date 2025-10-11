@@ -22,12 +22,16 @@ class MainThreadDispatcher:
         self.task = task
         self.done = Event()
         self.result: Any = None
+        self.exception: Exception | None = None
 
     async def run(self) -> Any:
         """タスクをメインスレッドで実行し、結果を待機
 
         Returns:
             タスクの実行結果
+
+        Raises:
+            Exception: メインスレッドでタスク実行中に発生した例外
         """
         import bpy
 
@@ -38,6 +42,10 @@ class MainThreadDispatcher:
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, self.done.wait)
 
+        # 例外が発生していた場合は再raise
+        if self.exception is not None:
+            raise self.exception
+
         return self.result
 
     def _execute(self) -> None:
@@ -46,6 +54,6 @@ class MainThreadDispatcher:
             self.result = self.task()
         except Exception as e:
             logger.error(f"Task execution failed: {e}", exc_info=True)
-            raise
+            self.exception = e
         finally:
             self.done.set()

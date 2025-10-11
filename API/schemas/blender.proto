@@ -34,7 +34,6 @@ message PushStructureRequest {
 // PushStructure レスポンス
 message PushStructureResponse {
   bool success = 1;                     // 送信結果
-  repeated ErrorInfo errors = 2;        // エラー情報
 }
 
 // SaveAllImages リクエスト
@@ -44,5 +43,4 @@ message SaveAllImagesRequest {
 // SaveAllImages レスポンス
 message SaveAllImagesResponse {
   bool success = 1;               // 保存結果
-  repeated ErrorInfo errors = 2;   // エラー情報
 }

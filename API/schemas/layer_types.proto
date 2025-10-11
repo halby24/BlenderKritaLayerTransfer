@@ -96,13 +96,6 @@ message LayerNode {
   optional LayerMask mask = 8;               // レイヤーマスク（オプション）
 }
 
-// エラー情報
-message ErrorInfo {
-  string code = 1;      // エラーコード
-  string message = 2;   // エラーメッセージ
-  string details = 3;   // 詳細情報（JSON形式）
-}
-
 // レイヤーツリー全体
 message LayerTree {
   repeated LayerNode root_layers = 1; // ルートレイヤーのリスト

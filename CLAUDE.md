@@ -17,6 +17,7 @@ Kiro-style Spec Driven Development implementation using claude code slash comman
 ### Active Specifications
 - **krita-layer-sync**: Kritaからレイヤーが送信された際にucupaintに反映する機能
 - **krita-document-metadata-callback**: ドキュメント開封時コールバックでメタデータを読み込む機能
+- **grpc-standard-error-migration**: gRPC標準エラー機構への移行
 - Check `.kiro/specs/` for active specifications
 - Use `/kiro:spec-status [feature-name]` to check progress
 

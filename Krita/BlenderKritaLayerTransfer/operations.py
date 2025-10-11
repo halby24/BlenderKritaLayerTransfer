@@ -9,7 +9,6 @@ from krita import Krita
 from PyKrita.krita import Document, Node
 from .rpc_client import BlenderRPCClient
 from layer_transfer import (
-    ErrorInfo,
     LayerNode,
     PingRequest,
     PushStructureRequest
@@ -348,6 +347,12 @@ class Operations:
                 if e.message:
                     error_msg = f"{error_msg} - {e.message}"
                 self.log(error_msg, "ERROR")
+            elif e.status == Status.INTERNAL:
+                # 内部エラー
+                error_msg = "予期しないエラーが発生しました"
+                if e.message:
+                    error_msg = f"{error_msg}: {e.message}"
+                self.log(error_msg, "ERROR")
             else:
                 # その他のgRPCエラー
                 error_msg = f"予期しないエラーが発生しました"
@@ -482,14 +487,9 @@ class Operations:
 
                 self.log(f"拡張完了: {extend_success}/{len(exported_layers)}個", 'SUCCESS')
 
-        def handle_success(result: Tuple[bool, List[ErrorInfo]]):
-            success, errors = result
-            if success:
-                self.log("レイヤー構造の送信に成功しました", "SUCCESS")
-            else:
-                self.log("レイヤー構造の送信に失敗しました", "ERROR")
-                for error in errors:
-                    self.log(f"  - {error.code}: {error.message}", "ERROR")
+        def handle_success(success: bool):
+            # success=Trueの場合のみこのコールバックが呼ばれる
+            self.log("レイヤー構造の送信に成功しました", "SUCCESS")
 
         timeout = self.get_timeout("push_structure")
         self.log(f"タイムアウト: {timeout}秒", 'INFO')
@@ -560,7 +560,7 @@ class Operations:
         response = await client.ping(PingRequest(), timeout=timeout)
         return response.timestamp
 
-    async def _push_structure_impl(self, directory: str, layers: list[LayerNode], timeout: float) -> Tuple[bool, List[ErrorInfo]]:
+    async def _push_structure_impl(self, directory: str, layers: list[LayerNode], timeout: float) -> bool:
         """レイヤー構造送信実装（タイムアウト対応版）
 
         Args:
@@ -569,9 +569,9 @@ class Operations:
             timeout: タイムアウト値（秒）
 
         Returns:
-            (成功フラグ, エラーリスト)
+            成功フラグ
         """
         self.log("Blenderに送信中...", 'INFO')
         client = self._get_client()
         response = await client.push_structure(PushStructureRequest(structure=layers, directory=directory), timeout=timeout)
-        return response.success, response.errors
+        return response.success

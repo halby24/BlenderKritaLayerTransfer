@@ -69,12 +69,12 @@ class BlenderService(BlenderBase):
         def create_layers_task():
             import bpy
             context = bpy.context
-            return layer_sync.create_layers(context, flattened_layers, directory)
+            layer_sync.create_layers(context, flattened_layers, directory)
 
         # ディスパッチャーを作成してタスク実行（タイムアウト適用）
         dispatcher = MainThreadDispatcher(create_layers_task)
         try:
-            success_count, errors = await asyncio.wait_for(
+            await asyncio.wait_for(
                 dispatcher.run(),
                 timeout=layer_sync.TIMEOUT_UCUPAINT_API
             )
@@ -84,12 +84,9 @@ class BlenderService(BlenderBase):
             )
 
         # 結果サマリーをログ出力
-        print(f"📊 レイヤー同期完了: 成功 {success_count}件, 失敗 {len(errors)}件")
+        print(f"📊 レイヤー同期完了")
 
-        return PushStructureResponse(
-            success=(success_count > 0),
-            errors=errors
-        )
+        return PushStructureResponse(success=True)
 
     @handle_grpc_errors
     async def save_all_images(self, save_all_images_request: SaveAllImagesRequest) -> SaveAllImagesResponse:
@@ -98,7 +95,4 @@ class BlenderService(BlenderBase):
 
         # TODO: 実際の画像保存処理を実装
 
-        return SaveAllImagesResponse(
-            success=True,
-            errors=[]
-        )
+        return SaveAllImagesResponse(success=True)
