@@ -112,6 +112,29 @@ class BLTDocker(DockWidget):
         debug_group.setLayout(debug_layout)
         layout.addWidget(debug_group)
 
+        # タイムアウト設定グループ
+        timeout_group = QGroupBox("タイムアウト設定")
+        timeout_layout = QGridLayout()
+
+        # Pingタイムアウト
+        timeout_layout.addWidget(QLabel("接続確認タイムアウト (秒):"), 0, 0)
+        self.timeout_ping_spinbox = QSpinBox()
+        self.timeout_ping_spinbox.setRange(1, 1000)
+        self.timeout_ping_spinbox.setValue(3)
+        self.timeout_ping_spinbox.valueChanged.connect(self.on_timeout_ping_changed)
+        timeout_layout.addWidget(self.timeout_ping_spinbox, 0, 1)
+
+        # PushStructureタイムアウト
+        timeout_layout.addWidget(QLabel("レイヤー送信タイムアウト (秒):"), 1, 0)
+        self.timeout_push_structure_spinbox = QSpinBox()
+        self.timeout_push_structure_spinbox.setRange(1, 1000)
+        self.timeout_push_structure_spinbox.setValue(10)
+        self.timeout_push_structure_spinbox.valueChanged.connect(self.on_timeout_push_structure_changed)
+        timeout_layout.addWidget(self.timeout_push_structure_spinbox, 1, 1)
+
+        timeout_group.setLayout(timeout_layout)
+        layout.addWidget(timeout_group)
+
         # ログ表示
         log_group = QGroupBox("ログ")
         log_layout = QVBoxLayout()
@@ -129,9 +152,14 @@ class BLTDocker(DockWidget):
         self.operations.set_ui_setter("host", lambda value: self.host_edit.setText(value))
         self.operations.set_ui_setter("port", lambda value: self.port_spinbox.setValue(value))
         self.operations.set_ui_setter("directory", lambda value: self.dir_edit.setText(value))
+        self.operations.set_ui_setter("timeout_ping", lambda value: self.timeout_ping_spinbox.setValue(int(value)))
+        self.operations.set_ui_setter("timeout_push_structure", lambda value: self.timeout_push_structure_spinbox.setValue(int(value)))
 
         # ログ出力をUIに接続
         self.operations.log = self.add_log
+
+        # タイムアウト値をメタデータから読み込み
+        self.operations.load_timeouts_from_metadata()
 
     def on_host_changed(self, text: str):
         """ホストが変更されたときの処理"""
@@ -144,6 +172,14 @@ class BLTDocker(DockWidget):
     def on_directory_changed(self, text: str):
         """ディレクトリが変更されたときの処理"""
         self.operations.set_ui_value("directory", text)
+
+    def on_timeout_ping_changed(self, value: int):
+        """Pingタイムアウト値が変更されたときの処理"""
+        self.operations.set_timeout("ping", float(value))
+
+    def on_timeout_push_structure_changed(self, value: int):
+        """PushStructureタイムアウト値が変更されたときの処理"""
+        self.operations.set_timeout("push_structure", float(value))
 
     def add_log(self, message: str, level: str = "INFO"):
         """ログメッセージを追加

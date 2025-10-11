@@ -16,12 +16,20 @@ from layer_transfer import (
 )
 import debugpy # type: ignore
 from .layer import LayerManager
+from grpclib.exceptions import GRPCError, StreamTerminatedError
+from grpclib.const import Status
 
 T = TypeVar('T')
 Ts = TypeVarTuple('Ts')
 
 class Operations:
     """Krita-Blender間の操作を管理"""
+
+    # デフォルトタイムアウト値（秒）
+    DEFAULT_TIMEOUTS: Dict[str, float] = {
+        "ping": 3.0,
+        "push_structure": 10.0,
+    }
 
     def __init__(self):
         """初期化"""
@@ -79,6 +87,38 @@ class Operations:
             self.log("メタデータ取得失敗", "WARNING")
         return None
 
+    def _get_metadata_timeouts(self, doc: Document) -> Dict[str, float]:
+        """ドキュメントのメタデータからタイムアウト値を取得"""
+        try:
+            annotation = doc.annotation("blt_timeout_settings")
+            if annotation:
+                import json
+                raw_data = annotation.data()
+                if isinstance(raw_data, bytes):
+                    json_str = raw_data.decode('utf-8')
+                else:
+                    json_str = str(raw_data)
+                data = json.loads(json_str)
+                return data
+        except Exception:
+            pass
+        return {}
+
+    def _set_metadata_timeouts(self, doc: Document, timeouts: Dict[str, float]) -> bool:
+        """ドキュメントのメタデータにタイムアウト値を設定"""
+        try:
+            import json
+            from PyQt5.QtCore import QByteArray
+
+            json_str = json.dumps(timeouts)
+            doc.setAnnotation("blt_timeout_settings",
+                             "Blender Layer Transfer Timeout Settings",
+                             QByteArray(json_str.encode()))
+            return True
+        except Exception as e:
+            self.log(f"タイムアウト設定のメタデータ保存失敗: {str(e)}", "ERROR")
+            return False
+
     def _set_metadata_directory(self, doc: Document, directory: str) -> bool:
         """ドキュメントのメタデータに保存ディレクトリを設定"""
         try:
@@ -113,6 +153,96 @@ class Operations:
 
     def save_directory_to_metadata(self):
         self._save_directory_to_metadata(self.get_ui_value("directory", ""))
+
+    def get_timeout(self, request_type: str) -> float:
+        """タイムアウト値を取得
+
+        Args:
+            request_type: リクエスト種別（"ping", "push_structure"）
+
+        Returns:
+            タイムアウト値（秒）
+        """
+        # ユーザー設定値をチェック
+        timeout_key = f"timeout_{request_type}"
+        user_timeout = self.get_ui_value(timeout_key)
+
+        if user_timeout is not None:
+            return float(user_timeout)
+
+        # デフォルト値を返す
+        return self.DEFAULT_TIMEOUTS.get(request_type, 5.0)
+
+    def set_timeout(self, request_type: str, timeout: float) -> bool:
+        """タイムアウト値を設定
+
+        Args:
+            request_type: リクエスト種別
+            timeout: タイムアウト値（秒）
+
+        Returns:
+            設定が成功したかどうか
+        """
+        # 値の検証
+        if timeout <= 0 or timeout > 1000:
+            self.log(f"無効なタイムアウト値: {timeout}秒（1-1000秒の範囲で指定してください）", "ERROR")
+            return False
+
+        # UI値として保存
+        timeout_key = f"timeout_{request_type}"
+        success = self.set_ui_value(timeout_key, timeout)
+
+        # メタデータに保存
+        if success:
+            self._save_timeouts_to_metadata()
+
+        return success
+
+    def _save_timeouts_to_metadata(self):
+        """現在のタイムアウト値をメタデータに保存"""
+        try:
+            app = Krita.instance()
+            if app:
+                doc = app.activeDocument()
+                if doc:
+                    # 全てのタイムアウト値を収集
+                    timeouts = {}
+                    for request_type in self.DEFAULT_TIMEOUTS.keys():
+                        timeout_key = f"timeout_{request_type}"
+                        timeout_value = self.get_ui_value(timeout_key)
+                        if timeout_value is not None:
+                            timeouts[request_type] = float(timeout_value)
+
+                    if timeouts:
+                        success = self._set_metadata_timeouts(doc, timeouts)
+                        if success:
+                            self.log(f"タイムアウト設定をメタデータに保存", "INFO")
+        except Exception as e:
+            self.log(f"タイムアウト設定の保存処理失敗: {str(e)}", "ERROR")
+
+    def load_timeouts_from_metadata(self):
+        """メタデータからタイムアウト値を読み込む"""
+        try:
+            app = Krita.instance()
+            if not app:
+                self.log("Kritaインスタンスが取得できません", "WARNING")
+                return
+
+            doc = app.activeDocument()
+            if not doc:
+                self.log("アクティブなドキュメントがありません", "WARNING")
+                return
+
+            # メタデータからタイムアウト値を取得
+            timeouts = self._get_metadata_timeouts(doc)
+            if timeouts:
+                for request_type, timeout_value in timeouts.items():
+                    timeout_key = f"timeout_{request_type}"
+                    self.set_ui_value(timeout_key, timeout_value)
+                self.log(f"ドキュメントからタイムアウト設定を読み込み", "SUCCESS")
+
+        except Exception as e:
+            self.log(f"タイムアウト設定読み込み失敗: {str(e)}", "ERROR")
 
     def set_ui_setter(self, name: str, setter: Callable[[Any], None]):
         """UI値設定用コールバックを設定"""
@@ -159,17 +289,57 @@ class Operations:
                    async_func: Callable[[Unpack[Ts]], Coroutine[Any, Any, T]],
                    *args: Unpack[Ts],
                    on_success: Optional[Callable[[T], None]] = None,
-                   on_error: Optional[Callable[[Exception], None]] = None) -> None:
-        """非同期関数を同期的に実行する共通処理"""
-        loop: asyncio.AbstractEventLoop | None = None
+                   on_error: Optional[Callable[[Exception], None]] = None,
+                   request_type: Optional[str] = None) -> None:
+        """非同期関数を同期的に実行する共通処理（エラーハンドリング強化版）
+
+        Args:
+            async_func: 実行する非同期関数
+            args: 関数の引数
+            on_success: 成功時のコールバック
+            on_error: エラー時のコールバック
+            request_type: リクエスト種別（エラーログ用）
+        """
         try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            result = loop.run_until_complete(async_func(*args))
+            result = asyncio.run(async_func(*args))
             if on_success:
                 on_success(result)
             else:
                 self.log(f"完了: {result}", "SUCCESS")
+        except GRPCError as e:
+            # gRPCエラーの種別に応じて詳細なログ出力
+            host = self.get_ui_value("host", "localhost")
+            port = self.get_ui_value("port", 50051)
+
+            if e.status == Status.DEADLINE_EXCEEDED:
+                # タイムアウトエラー
+                timeout = self.get_timeout(request_type) if request_type else "不明"
+                error_msg = f"タイムアウト（{timeout}秒超過）"
+                if request_type:
+                    if request_type == "ping":
+                        error_msg = f"Ping失敗: {error_msg}"
+                    elif request_type == "push_structure":
+                        error_msg = f"レイヤー構造送信失敗: {error_msg}"
+                self.log(error_msg, "ERROR")
+            elif e.status == Status.UNAVAILABLE:
+                # 接続エラー
+                error_msg = f"接続失敗 ({host}:{port})"
+                if request_type:
+                    if request_type == "ping":
+                        error_msg = f"Ping失敗: {error_msg}"
+                    elif request_type == "push_structure":
+                        error_msg = f"レイヤー構造送信失敗: {error_msg}"
+                self.log(error_msg, "ERROR")
+            else:
+                # その他のgRPCエラー
+                self.log(f"gRPCエラー: {e.message} (Status: {e.status})", "ERROR")
+
+            # デバッグモード時はスタックトレースを出力
+            import traceback
+            self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
+
+            if on_error:
+                on_error(e)
         except Exception as e:
             import traceback
             if on_error:
@@ -178,22 +348,20 @@ class Operations:
                 self.log(f"エラーが発生しました: {str(e)}", "ERROR")
                 if hasattr(e, '__traceback__'):
                     self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
-        finally:
-            if loop is not None:
-                loop.close()
 
     # UI用のアクション関数
     def action_ping(self):
-        """Pingアクション"""
+        """Pingアクション（タイムアウト対応版）"""
         host = self.get_ui_value("host", "localhost")
         port = self.get_ui_value("port", 50051)
+        timeout = self.get_timeout("ping")
 
-        self.log(f"Ping送信中... ({host}:{port})", 'INFO')
+        self.log(f"Ping送信中... ({host}:{port}, タイムアウト: {timeout}秒)", 'INFO')
         self._run_async(
             self._ping_impl,
-            "test ping",
+            timeout,
             on_success=lambda result: self.log(f"Ping成功: タイムスタンプ {result}", "SUCCESS"),
-            on_error=lambda e: self.log(f"Ping失敗: {str(e)}", "ERROR")
+            request_type="ping"
         )
 
     def action_push_structure(self):
@@ -287,8 +455,7 @@ class Operations:
                     return await asyncio.gather(*tasks)
 
                 # 同期的に非同期処理を実行
-                loop = asyncio.get_event_loop()
-                results = loop.run_until_complete(extend_all())
+                results = asyncio.run(extend_all())
                 extend_success = sum(1 for r in results if r)
 
                 self.log(f"拡張完了: {extend_success}/{len(exported_layers)}個", 'SUCCESS')
@@ -302,17 +469,16 @@ class Operations:
                 for error in errors:
                     self.log(f"  - {error.code}: {error.message}", "ERROR")
 
-        def handle_error(e: Exception):
-            import traceback
-            self.log(f"レイヤー構造の送信中にエラーが発生: {str(e)}", "ERROR")
-            self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
+        timeout = self.get_timeout("push_structure")
+        self.log(f"タイムアウト: {timeout}秒", 'INFO')
 
         self._run_async(
             self._push_structure_impl,
             directory,
             layers,
+            timeout,
             on_success=handle_success,
-            on_error=handle_error
+            request_type="push_structure"
         )
 
     def action_load_images(self):
@@ -359,16 +525,31 @@ class Operations:
         return BlenderRPCClient(host, port)
 
     # RPC実装
-    async def _ping_impl(self, message: str = "ping") -> int:
-        """Ping実装"""
+    async def _ping_impl(self, timeout: float) -> int:
+        """Ping実装（タイムアウト対応版）
+
+        Args:
+            timeout: タイムアウト値（秒）
+
+        Returns:
+            レスポンスのタイムスタンプ
+        """
         client = self._get_client()
-        response = await client.ping(PingRequest())
-        return  response.timestamp
+        response = await client.ping(PingRequest(), timeout=timeout)
+        return response.timestamp
 
-    async def _push_structure_impl(self, directory: str, layers: list[LayerNode]) -> Tuple[bool, List[ErrorInfo]]:
-        """レイヤー構造送信実装"""
+    async def _push_structure_impl(self, directory: str, layers: list[LayerNode], timeout: float) -> Tuple[bool, List[ErrorInfo]]:
+        """レイヤー構造送信実装（タイムアウト対応版）
 
+        Args:
+            directory: 保存先ディレクトリ
+            layers: レイヤー構造
+            timeout: タイムアウト値（秒）
+
+        Returns:
+            (成功フラグ, エラーリスト)
+        """
         self.log("Blenderに送信中...", 'INFO')
         client = self._get_client()
-        response = await client.push_structure(PushStructureRequest(structure=layers, directory=directory))
+        response = await client.push_structure(PushStructureRequest(structure=layers, directory=directory), timeout=timeout)
         return response.success, response.errors
