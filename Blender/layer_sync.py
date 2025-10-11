@@ -54,7 +54,8 @@ def flatten_layers(layers: list[LayerNode]) -> list[Layer]:
     def traverse(nodes: list[LayerNode], depth: int = 0):
         nonlocal layer_id
         # 現在の階層のノードを逆順で処理
-        for node in reversed(nodes):
+        for node in nodes:
+            # Leaf nodes:
             # LayerNodeをLayerに変換（プロパティを含む）
             layer = Layer(
                 id=str(layer_id),
@@ -74,6 +75,12 @@ def flatten_layers(layers: list[LayerNode]) -> list[Layer]:
                 traverse(node.children, depth + 1)
 
     traverse(layers)
+
+    # デバッグ出力
+    for layer in result:
+        indent = "  " * layer.depth
+        print(f"{indent}{layer.name} (depth={layer.depth}, type={layer.layer_type.name})")
+
     return result
 
 
@@ -244,10 +251,9 @@ def _map_blend_mode(krita_blend_mode: BlendMode) -> str:
 
 
 def _create_group_layer(ucupaint_api: UcupaintApi, layer_name: str):
-    """Group Layerを作成（UCUPaint自然仕様使用）"""
-    return ucupaint_api.add_layer(
+    """Group Layerを作成"""
+    return ucupaint_api.add_layer_group(
         name=layer_name,
-        layer_type="GROUP",
     )
 
 

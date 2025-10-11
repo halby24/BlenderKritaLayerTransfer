@@ -205,11 +205,11 @@ class BLTDocker(DockWidget):
 
         # レベルに応じて色を設定
         color = {
-            "INFO": "black",
+            "INFO": "white",
             "SUCCESS": "green",
             "WARNING": "orange",
             "ERROR": "red"
-        }.get(level, "black")
+        }.get(level, "white")
 
         formatted_msg = f'<span style="color: {color}">[{timestamp}] [{level}] {message}</span>'
         self.log_text.append(formatted_msg)

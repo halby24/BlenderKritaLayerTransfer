@@ -172,26 +172,37 @@ class UcupaintApi:
         blend_mode: str = "MIX",
         options: LayerOptions | None = None,
     ) -> int:
-        """Blender画像からレイヤー追加
+        """Blender画像からレイヤー追加（y_open_available_data_to_layer使用）
 
         Args:
             name: レイヤー名
             image: Blender画像オブジェクト
             blend_mode: ブレンドモード
-            options: width, height, uv_map等の追加オプション
+            options: interpolation, texcoord_type, uv_map等の追加オプション
         """
         self._ensure_yp()
 
+        # 画像が存在しない場合はエラー
+        if image.name not in bpy.data.images:
+            raise ExternalAddonError(f"画像が見つかりません: {image.name}")
+
         operator_params = {
-            "name": name,
             "type": "IMAGE",
+            "image_name": image.name,
             "blend_type": blend_mode,
-            "width": image.size[0] if image.size[0] > 0 else 1024,
-            "height": image.size[1] if image.size[1] > 0 else 1024,
+            "channel_idx": "-1",  # デフォルトチャンネル
         }
 
+        # オプションパラメータを追加
         if options:
-            operator_params.update(options.to_dict())
+            if options.interpolation:
+                operator_params["interpolation"] = options.interpolation
+            if options.texcoord_type:
+                operator_params["texcoord_type"] = options.texcoord_type
+            if options.uv_map:
+                operator_params["uv_map"] = options.uv_map
+            if options.channel_idx:
+                operator_params["channel_idx"] = options.channel_idx
 
         # UVマップ自動設定
         if "uv_map" not in operator_params:
@@ -199,16 +210,19 @@ class UcupaintApi:
             if uv_map:
                 operator_params["uv_map"] = uv_map
 
-        result = bpy.ops.wm.y_new_layer(**operator_params)
+        # y_open_available_data_to_layer Operatorを実行
+        result = bpy.ops.wm.y_open_available_data_to_layer(**operator_params)
 
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-        # 作成されたレイヤーの画像を指定画像に差し替え
+        # 作成されたレイヤーのインデックスを取得
         layer_index = self._yp.active_layer_index
-        layer = self._yp.layers[layer_index]
-        if hasattr(layer, 'id_data') and layer.id_data:
-            layer.id_data.image = image
+
+        # レイヤー名を変更（画像名と異なる場合）
+        if name and name != image.name:
+            layer = self._yp.layers[layer_index]
+            layer.name = name
 
         return layer_index
 
@@ -288,6 +302,32 @@ class UcupaintApi:
 
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"レイヤー作成失敗: {result}")
+
+        return self._yp.active_layer_index
+
+    def add_layer_group(
+        self,
+        name: str,
+        blend_mode: str = "MIX",
+    ) -> int:
+        """グループレイヤー追加
+
+        Args:
+            name: レイヤー名
+            blend_mode: ブレンドモード
+        """
+        self._ensure_yp()
+
+        operator_params = {
+            "name": name,
+            "type": "GROUP",
+            "blend_type": blend_mode,
+        }
+
+        result = bpy.ops.wm.y_new_layer(**operator_params)
+
+        if result != {"FINISHED"}:
+            raise ExternalAddonError(f"グループレイヤー作成失敗: {result}")
 
         return self._yp.active_layer_index
 
