@@ -16,9 +16,68 @@ class BLTExtension(Extension):
         imagemagick_path = os.path.join(current_dir, "bin")
         ctx.set('image_magic_path', imagemagick_path)
 
+        # Dockerインスタンスへの参照
+        self._docker_instance = None
+        # setup()が呼ばれたかを追跡
+        self._setup_called = False
+
 
     def setup(self):
-        pass
+        """プラグイン設定 - Notifierシグナルに接続"""
+        # 1回のみ実行
+        if self._setup_called:
+            return
+        self._setup_called = True
+
+        try:
+            # Notifierを取得
+            notifier = Krita.instance().notifier()
+
+            # imageCreatedシグナルに接続
+            notifier.imageCreated.connect(self.on_image_created)
+
+            # viewCreatedシグナルに接続
+            notifier.viewCreated.connect(self.on_view_created)
+        except Exception as e:
+            # エラーが発生してもプラグインの動作を継続
+            print(f"Notifier接続エラー: {e}")
+
+    def on_image_created(self, document):
+        """画像作成イベントハンドラ"""
+        print(f"画像作成イベント検知: {document}")
+        self._load_metadata_from_document()
+
+    def on_view_created(self, view):
+        """ビュー作成イベントハンドラ"""
+        print(f"ビュー作成イベント検知: {view}")
+        self._load_metadata_from_document()
+
+    def _load_metadata_from_document(self):
+        """ドキュメントからメタデータを読み込む"""
+        try:
+            # Dockerインスタンスが設定されているか確認
+            docker = self.get_docker_instance()
+            if not docker:
+                return
+
+            # Operationsインスタンスが存在するか確認
+            if not hasattr(docker, 'operations') or not docker.operations:
+                return
+
+            # メタデータを読み込む
+            docker.operations.load_directory_from_metadata()
+            docker.operations.load_timeouts_from_metadata()
+        except Exception as e:
+            # エラーが発生してもプラグインの動作を継続
+            print(f"メタデータ読み込みエラー: {e}")
+
+    def set_docker_instance(self, docker):
+        """Dockerインスタンスを設定"""
+        self._docker_instance = docker
+
+    def get_docker_instance(self):
+        """Dockerインスタンスを取得"""
+        return self._docker_instance
 
     def createActions(self, window: Window):
         pass

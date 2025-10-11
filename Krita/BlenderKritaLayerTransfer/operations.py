@@ -314,7 +314,7 @@ class Operations:
             if e.status == Status.DEADLINE_EXCEEDED:
                 # タイムアウトエラー
                 timeout = self.get_timeout(request_type) if request_type else "不明"
-                error_msg = f"タイムアウト（{timeout}秒超過）"
+                error_msg = f"処理がタイムアウトしました（{timeout}秒超過）"
                 if request_type:
                     if request_type == "ping":
                         error_msg = f"Ping失敗: {error_msg}"
@@ -323,16 +323,38 @@ class Operations:
                 self.log(error_msg, "ERROR")
             elif e.status == Status.UNAVAILABLE:
                 # 接続エラー
-                error_msg = f"接続失敗 ({host}:{port})"
+                error_msg = f"Blenderサーバーに接続できません ({host}:{port})"
                 if request_type:
                     if request_type == "ping":
                         error_msg = f"Ping失敗: {error_msg}"
                     elif request_type == "push_structure":
                         error_msg = f"レイヤー構造送信失敗: {error_msg}"
                 self.log(error_msg, "ERROR")
+            elif e.status == Status.FAILED_PRECONDITION:
+                # 前提条件エラー（Ucupaint無効など）
+                error_msg = "Ucupaintアドオンが有効化されていません"
+                if e.message:
+                    error_msg = f"{error_msg} - {e.message}"
+                self.log(error_msg, "ERROR")
+            elif e.status == Status.NOT_FOUND:
+                # ファイル未検出エラー
+                error_msg = "指定されたファイルが見つかりません"
+                if e.message:
+                    error_msg = f"{error_msg} - {e.message}"
+                self.log(error_msg, "ERROR")
+            elif e.status == Status.INVALID_ARGUMENT:
+                # 不正な引数エラー
+                error_msg = "不正な引数です"
+                if e.message:
+                    error_msg = f"{error_msg} - {e.message}"
+                self.log(error_msg, "ERROR")
             else:
                 # その他のgRPCエラー
-                self.log(f"gRPCエラー: {e.message} (Status: {e.status})", "ERROR")
+                error_msg = f"予期しないエラーが発生しました"
+                if e.message:
+                    error_msg = f"{error_msg}: {e.message}"
+                error_msg += f" (Status: {e.status})"
+                self.log(error_msg, "ERROR")
 
             # デバッグモード時はスタックトレースを出力
             import traceback

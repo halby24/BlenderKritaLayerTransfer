@@ -16,6 +16,7 @@ Kiro-style Spec Driven Development implementation using claude code slash comman
 
 ### Active Specifications
 - **krita-layer-sync**: Kritaからレイヤーが送信された際にucupaintに反映する機能
+- **krita-document-metadata-callback**: ドキュメント開封時コールバックでメタデータを読み込む機能
 - Check `.kiro/specs/` for active specifications
 - Use `/kiro:spec-status [feature-name]` to check progress
 
@@ -71,3 +72,7 @@ Managed by `/kiro:steering` command. Updates here reflect command changes.
 - **Conditional**: Loaded for specific file patterns (e.g., "*.test.js")
 - **Manual**: Reference with `@filename.md` syntax
 
+
+python実行にはuvを使う
+
+C:\Users\halby\AppData\Roaming\Blender Foundation\Blender\4.5\extensions\vscode_development\はプラグインがコピーされるディレクトリなのでこのパスはプロジェクトディレクトリ内のBlenderフォルダに読み替える

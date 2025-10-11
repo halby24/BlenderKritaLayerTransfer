@@ -13,6 +13,7 @@ dependencies = [
     "grpcio-tools>=1.75.1",
     "mypy-protobuf>=3.6.0",
     "pyqt5-stubs>=5.15.6.0",
+    "pytest>=8.4.2",
     "typing-extensions>=4.15.0",
     "websockets>=15.0.1",
 ]

@@ -1,10 +1,15 @@
 from dataclasses import dataclass
 from pathlib import Path
+import asyncio
 import bpy
 from bpy.types import Context, Image
 
 from layer_transfer import ErrorInfo, LayerNode, LayerType, BlendMode
 from .ucupaint_api import UcupaintApi
+
+# タイムアウト設定（秒）
+TIMEOUT_FILE_IO = 10.0  # 画像読み込みタイムアウト
+TIMEOUT_UCUPAINT_API = 30.0  # Ucupaint API呼び出しタイムアウト
 
 
 class LayerSyncError(Exception):

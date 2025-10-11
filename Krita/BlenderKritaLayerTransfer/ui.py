@@ -15,6 +15,19 @@ class BLTDocker(DockWidget):
         self.setup_ui()
         self.setup_operations()
 
+        # BLTExtensionへのdocker参照を設定
+        try:
+            # Krita.instance()からextensionを取得
+            krita_app = Krita.instance()
+            # Extensions一覧からBLTExtensionを探す
+            for extension in krita_app.extensions():
+                # BLTExtensionクラスかチェック
+                if hasattr(extension, 'set_docker_instance'):
+                    extension.set_docker_instance(self)
+                    break
+        except Exception as e:
+            print(f"Extension参照設定エラー: {e}")
+
     def setup_ui(self):
         """UIを設定"""
         main_widget = QWidget(self)
@@ -158,8 +171,7 @@ class BLTDocker(DockWidget):
         # ログ出力をUIに接続
         self.operations.log = self.add_log
 
-        # タイムアウト値をメタデータから読み込み
-        self.operations.load_timeouts_from_metadata()
+        # NOTE: タイムアウト値の読み込みはドキュメント開封時に実行されるため、ここでは削除
 
     def on_host_changed(self, text: str):
         """ホストが変更されたときの処理"""

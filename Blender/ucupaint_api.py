@@ -186,9 +186,8 @@ class UcupaintApi:
             "name": name,
             "type": "IMAGE",
             "blend_type": blend_mode,
-            "image": image,
-            "width": 1024,
-            "height": 1024,
+            "width": image.size[0] if image.size[0] > 0 else 1024,
+            "height": image.size[1] if image.size[1] > 0 else 1024,
         }
 
         if options:
@@ -205,7 +204,13 @@ class UcupaintApi:
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-        return self._yp.active_layer_index
+        # 作成されたレイヤーの画像を指定画像に差し替え
+        layer_index = self._yp.active_layer_index
+        layer = self._yp.layers[layer_index]
+        if hasattr(layer, 'id_data') and layer.id_data:
+            layer.id_data.image = image
+
+        return layer_index
 
     def add_layer_solid(
         self,
