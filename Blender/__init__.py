@@ -22,6 +22,7 @@ from .ui_panels import ui_classes
 # from .operator.ucupaint import ucupaint_operation_classes
 from .properties import property_classes, AddonProperties
 from .operators import operator_classes
+from .main_thread_dispatcher import MainThreadDispatcher
 
 bl_info = {
     "name": "Blender Krita Layer Transfer",
@@ -38,9 +39,23 @@ bl_info = {
 # 登録用のクラスリスト
 classes = property_classes + ui_classes + operator_classes
 
+# グローバルディスパッチャーインスタンス
+_dispatcher: MainThreadDispatcher | None = None
+
+
+def get_dispatcher() -> MainThreadDispatcher | None:
+    """グローバルディスパッチャーインスタンスを取得
+
+    Returns:
+        MainThreadDispatcherインスタンス、または未初期化の場合None
+    """
+    return _dispatcher
+
 
 def register():
     """アドオンを登録"""
+    global _dispatcher
+
     for cls in classes:
         bpy.utils.register_class(cls)
 
@@ -53,11 +68,21 @@ def register():
         type=AddonProperties
     )
 
+    # MainThreadDispatcherを起動
+    _dispatcher = MainThreadDispatcher()
+    _dispatcher.start()
+
     print("Blender Krita Layer Transfer: アドオンが有効化されました")
 
 
 def unregister():
     """アドオンの登録を解除"""
+    global _dispatcher
+
+    # MainThreadDispatcherを停止
+    if _dispatcher is not None:
+        _dispatcher.stop()
+        _dispatcher = None
 
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

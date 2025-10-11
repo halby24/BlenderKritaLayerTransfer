@@ -14,6 +14,9 @@ from typing import List, Optional
 api_dir = Path(__file__).parent.parent / "API" / "gen" / "python"
 sys.path.insert(0, str(api_dir))
 
+# layer_syncモジュールをインポート
+from . import layer_sync
+
 try:
     from layer_transfer import (
         BlenderBase,
@@ -23,7 +26,7 @@ try:
         PushStructureResponse,
         SaveAllImagesRequest,
         SaveAllImagesResponse,
-        LayerNode,
+        # LayerNode,
         ErrorInfo
     )
 except ImportError as e:
@@ -48,42 +51,42 @@ class BlenderService(BlenderBase):
         )
 
     async def push_structure(self, push_structure_request: PushStructureRequest) -> PushStructureResponse:
-        """レイヤー構造を受信して処理"""
+        """レイヤー構造を受信してucupaintに同期"""
         try:
             layers = push_structure_request.structure
             directory = push_structure_request.directory
             logger.info(f"レイヤー構造受信: {len(layers)}個のレイヤー")
             logger.info(f"ディレクトリ: {directory}")
 
-            errors: List[ErrorInfo] = []
+            # レイヤーを平坦化
+            flattened_layers = layer_sync.flatten_layers(layers)
+            logger.info(f"平坦化されたレイヤー数: {len(flattened_layers)}")
 
-            # 各レイヤーを再帰的に処理
-            def process_layer(layer: LayerNode, level: int = 0):
-                indent = "  " * level
-                logger.info(f"{indent}レイヤー: {layer.name}")
-                logger.info(f"{indent}  ID: {layer.id}")
-                logger.info(f"{indent}  タイプ: {layer.layer_type}")
-                logger.info(f"{indent}  可視性: {layer.visible}")
-                logger.info(f"{indent}  不透明度: {layer.opacity}")
-                logger.info(f"{indent}  ブレンドモード: {layer.blend_mode}")
-                
-                if layer.mask:
-                    logger.info(f"{indent}  マスク: ID={layer.mask.id}, enabled={layer.mask.enabled}, linked={layer.mask.linked}")
-                
-                # 子レイヤーを処理
-                for child in layer.children:
-                    process_layer(child, level + 1)
+            # MainThreadDispatcherを取得
+            from . import get_dispatcher
+            dispatcher = get_dispatcher()
+            if dispatcher is None:
+                raise RuntimeError("MainThreadDispatcher is not initialized")
 
-            for layer in layers:
-                process_layer(layer)
+            # メインスレッドでレイヤー作成処理を実行
+            def create_layers_task():
+                import bpy
+                context = bpy.context
+                return layer_sync.create_layers(context, flattened_layers, directory)
+
+            # ディスパッチャー経由でタスクを実行
+            success_count, errors = await dispatcher.enqueue(create_layers_task)
+
+            # 結果サマリーをログ出力
+            print(f"📊 レイヤー同期完了: 成功 {success_count}件, 失敗 {len(errors)}件")
 
             return PushStructureResponse(
-                success=True,
+                success=(success_count > 0),
                 errors=errors
             )
 
         except Exception as e:
-            logger.error(f"レイヤー構造処理エラー: {e}")
+            logger.error(f"レイヤー構造処理エラー: {e}", exc_info=True)
             return PushStructureResponse(
                 success=False,
                 errors=[
@@ -99,9 +102,9 @@ class BlenderService(BlenderBase):
         """すべての画像を保存"""
         try:
             logger.info("すべての画像を保存")
-            
+
             # TODO: 実際の画像保存処理を実装
-            
+
             return SaveAllImagesResponse(
                 success=True,
                 errors=[]

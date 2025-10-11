@@ -18,7 +18,8 @@
 
 import bpy
 import os
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional, Literal
+from dataclasses import dataclass, field
 import importlib.util
 
 if TYPE_CHECKING:
@@ -38,6 +39,26 @@ class ExternalAddonError(Exception):
     pass
 
 
+@dataclass
+class LayerOptions:
+    """レイヤー作成共通オプション"""
+
+    width: int | None = None
+    height: int | None = None
+    uv_map: str | None = None
+    interpolation: str | None = None
+    texcoord_type: str | None = None
+    channel_idx: str | None = None
+    normal_blend_type: str | None = None
+    add_mask: bool | None = None
+    mask_type: str | None = None
+    hdr: bool | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Noneでないフィールドのみ辞書化"""
+        return {k: v for k, v in self.__dict__.items() if v is not None}
+
+
 class UcupaintApi:
     """ucupaintアドオンのインポートと機能提供"""
 
@@ -49,6 +70,14 @@ class UcupaintApi:
             self._init_modules()
         except Exception as e:
             print(f"⚠️ UCUPaintモジュール初期化エラー: {e}")
+
+    @staticmethod
+    def _get_default_uv_map() -> str | None:
+        """アクティブオブジェクトの最初のUVマップを取得"""
+        obj = bpy.context.object
+        if obj and obj.data and hasattr(obj.data, "uv_layers") and obj.data.uv_layers:
+            return obj.data.uv_layers[0].name
+        return None
 
     def _init_modules(self):
         """初期化時に必要なモジュールをまとめて取得"""
@@ -90,64 +119,45 @@ class UcupaintApi:
                 return node
         return None
 
-    def add_layer(
+    def add_layer_from_file(
         self,
         name: str,
-        layer_type: str = "IMAGE",
-        source: str | bpy.types.Image | None = None,
-        source_data=None,
+        filepath: str,
         blend_mode: str = "MIX",
-        **options,
-    ):
-        """統一インターフェース: すべてのレイヤー作成を一元管理
+        relative: bool = False,
+        options: LayerOptions | None = None,
+    ) -> int:
+        """ファイルからレイヤー追加
 
         Args:
             name: レイヤー名
-            layer_type: 'IMAGE', 'COLOR', 'BACKGROUND' など
-            source: データソースの種類
-                - 'file': source_dataは画像ファイルパス
-                - 'image': source_dataはBlender画像オブジェクト
-                - 'solid': source_dataはRGBカラータプル
-                - None: 空のレイヤー作成
-            source_data: ソースに応じたデータ
+            filepath: 画像ファイルパス
             blend_mode: ブレンドモード
-            **options: width, height, uv_map など追加オプション
+            relative: 相対パス使用
+            options: width, height, uv_map等の追加オプション
         """
         self._ensure_yp()
 
-        # ソースタイプに応じた処理分岐
-        if source == "file":
-            return self._create_from_file(name, source_data, blend_mode, **options)
-        elif source == "image":
-            return self._create_from_image(
-                name, source_data, layer_type, blend_mode, **options
-            )
-        elif source == "solid":
-            return self._create_solid_color(name, source_data, blend_mode, **options)
-        else:
-            return self._create_empty(name, layer_type, blend_mode, **options)
-
-    # プライベートメソッド（内部実装）
-    def _create_from_file(self, name: str, filepath: str, blend_mode: str, **options):
-        """ファイルから作成（y_open_image_to_layer使用）"""
         if not os.path.exists(filepath):
             raise ExternalAddonError(f"ファイルが見つかりません: {filepath}")
 
         directory = os.path.dirname(filepath)
         filename = os.path.basename(filepath)
 
-        # y_open_image_to_layerオペレーター使用
+        operator_params = {"relative": relative}
+        if options:
+            operator_params.update(options.to_dict())
+
         result = bpy.ops.wm.y_open_image_to_layer(
             directory=directory,
             files=[{"name": filename}],
             blend_type=blend_mode,
-            **self._filter_params(options, ["relative"]),
+            **operator_params,
         )
 
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"画像レイヤー作成失敗: {result}")
 
-        # 作成後にレイヤー名を変更（必要な場合）
         layer_index = self._yp.active_layer_index
         if name:
             layer = self._yp.layers[layer_index]
@@ -155,48 +165,41 @@ class UcupaintApi:
 
         return layer_index
 
-    def _create_from_image(
+    def add_layer_from_image(
         self,
         name: str,
         image: bpy.types.Image,
-        layer_type: str,
-        blend_mode: str,
-        **options,
-    ):
-        """Blender画像オブジェクトから作成"""
-        return self._call_new_layer_operator(
-            name=name, type=layer_type, blend_type=blend_mode, image=image, **options
-        )
+        blend_mode: str = "MIX",
+        options: LayerOptions | None = None,
+    ) -> int:
+        """Blender画像からレイヤー追加
 
-    def _create_solid_color(self, name: str, color, blend_mode: str, **options):
-        """単色レイヤー作成"""
-        return self._call_new_layer_operator(
-            name=name, type="COLOR", blend_type=blend_mode, solid_color=color, **options
-        )
+        Args:
+            name: レイヤー名
+            image: Blender画像オブジェクト
+            blend_mode: ブレンドモード
+            options: width, height, uv_map等の追加オプション
+        """
+        self._ensure_yp()
 
-    def _create_empty(self, name: str, layer_type: str, blend_mode: str, **options):
-        """空レイヤー作成"""
-        return self._call_new_layer_operator(
-            name=name, type=layer_type, blend_type=blend_mode, **options
-        )
+        operator_params = {
+            "name": name,
+            "type": "IMAGE",
+            "blend_type": blend_mode,
+            "image": image,
+            "width": 1024,
+            "height": 1024,
+        }
 
-    def _call_new_layer_operator(self, **params):
-        """y_new_layerオペレーターの共通呼び出し"""
-        # 画像重複チェック
-        if params.get("type") == "IMAGE":
-            adjusted_name = self._handle_duplicate_image_data(
-                params["name"], params["type"]
-            )
-            if adjusted_name != params["name"]:
-                print(
-                    f"🔄 画像重複により名前調整: '{params['name']}' → '{adjusted_name}'"
-                )
-                params["name"] = adjusted_name
+        if options:
+            operator_params.update(options.to_dict())
 
-        # パラメータ整形
-        operator_params = self._prepare_operator_params(params)
+        # UVマップ自動設定
+        if "uv_map" not in operator_params:
+            uv_map = self._get_default_uv_map()
+            if uv_map:
+                operator_params["uv_map"] = uv_map
 
-        # オペレーター実行
         result = bpy.ops.wm.y_new_layer(**operator_params)
 
         if result != {"FINISHED"}:
@@ -204,105 +207,84 @@ class UcupaintApi:
 
         return self._yp.active_layer_index
 
-    def _prepare_operator_params(self, params):
-        """オペレーターパラメータの準備"""
+    def add_layer_solid(
+        self,
+        name: str,
+        color: tuple[float, float, float],
+        blend_mode: str = "MIX",
+        options: LayerOptions | None = None,
+    ) -> int:
+        """単色レイヤー追加
+
+        Args:
+            name: レイヤー名
+            color: RGBカラータプル
+            blend_mode: ブレンドモード
+            options: width, height, uv_map等の追加オプション
+        """
+        self._ensure_yp()
+
         operator_params = {
-            "name": params.get("name"),
-            "type": params.get("type", "IMAGE"),
-            "blend_type": params.get("blend_type", "MIX"),
-            "width": params.get("width", 1024),
-            "height": params.get("height", 1024),
+            "name": name,
+            "type": "COLOR",
+            "blend_type": blend_mode,
+            "solid_color": color,
+            "width": 1024,
+            "height": 1024,
         }
 
-        # UVマップの設定
-        if "uv_map" in params:
-            operator_params["uv_map"] = params["uv_map"]
-        elif params.get("type") in ["IMAGE", "NOISE", "BRICK", "CHECKER", "GRADIENT"]:
-            obj = bpy.context.object
-            if (
-                obj
-                and obj.data
-                and hasattr(obj.data, "uv_layers")
-                and obj.data.uv_layers
-            ):
-                operator_params["uv_map"] = obj.data.uv_layers[0].name
+        if options:
+            operator_params.update(options.to_dict())
 
-        # タイプ別設定
-        if params.get("type") == "COLOR" and "solid_color" in params:
-            operator_params["solid_color"] = params["solid_color"]
+        result = bpy.ops.wm.y_new_layer(**operator_params)
 
-        # その他のパラメータを追加
-        for key in params:
-            if key not in [
-                "name",
-                "type",
-                "blend_type",
-                "width",
-                "height",
-                "image",
-                "solid_color",
-                "uv_map",
-            ]:
-                operator_params[key] = params[key]
+        if result != {"FINISHED"}:
+            raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-        return operator_params
+        return self._yp.active_layer_index
 
-    def _filter_params(self, params, allowed_keys):
-        """許可されたキーのみフィルタリング"""
-        return {k: v for k, v in params.items() if k in allowed_keys}
+    def add_layer_empty(
+        self,
+        name: str,
+        blend_mode: str = "MIX",
+        width: int = 1024,
+        height: int = 1024,
+        options: LayerOptions | None = None,
+    ) -> int:
+        """空レイヤー追加
 
-    def add_color_layer(self, name, color=(1, 1, 1), **options):
-        """カラーレイヤー作成の簡易メソッド"""
-        return self.add_layer(
-            name, layer_type="COLOR", source="solid", source_data=color, **options
-        )
+        Args:
+            name: レイヤー名
+            blend_mode: ブレンドモード
+            width: 幅（デフォルト1024）
+            height: 高さ（デフォルト1024）
+            options: uv_map等の追加オプション
+        """
+        self._ensure_yp()
 
-    # def _handle_duplicate_image_data(self, layer_name, layer_type):
-    #     """Blender画像データブロックの重複を処理
+        operator_params = {
+            "name": name,
+            "type": "IMAGE",
+            "blend_type": blend_mode,
+            "width": width,
+            "height": height,
+        }
 
-    #     Returns:
-    #         str: 調整後のレイヤー名
-    #     """
-    #     # IMAGE以外のレイヤータイプでは画像は作成されない
-    #     if layer_type not in ['IMAGE', 'COLOR']:
-    #         return layer_name
+        if options:
+            operator_params.update(options.to_dict())
 
-    #     # 既存の画像データブロックをチェック
-    #     existing_image = bpy.data.images.get(layer_name)
-    #     if existing_image:
-    #         # Krita関連画像かチェック
-    #         is_krita_image = (hasattr(existing_image, 'get') and
-    #                         (existing_image.get('krita_layer_id') or existing_image.get('krita_layer_path')))
+        # UVマップ自動設定
+        if "uv_map" not in operator_params:
+            uv_map = self._get_default_uv_map()
+            if uv_map:
+                operator_params["uv_map"] = uv_map
 
-    #         # 使用されていない、またはKrita関連画像の場合は削除
-    #         if existing_image.users == 0 or is_krita_image:
-    #             try:
-    #                 bpy.data.images.remove(existing_image)
-    #                 print(f"🗑️ 既存画像削除: '{layer_name}' (users: {existing_image.users}, krita: {is_krita_image})")
-    #                 return layer_name
-    #             except Exception as e:
-    #                 print(f"⚠️ 画像削除エラー: '{layer_name}' - {str(e)}")
-    #                 # 削除に失敗した場合は名前を変更
-    #                 return self._generate_unique_image_name(layer_name)
-    #         else:
-    #             # 使用中の画像がある場合はレイヤー名を変更
-    #             print(f"⚠️ 画像'{layer_name}'は使用中 (users: {existing_image.users}) - レイヤー名を調整します")
-    #             return self._generate_unique_image_name(layer_name)
+        result = bpy.ops.wm.y_new_layer(**operator_params)
 
-    #     # 重複なしの場合はそのまま返す
-    #     return layer_name
+        if result != {"FINISHED"}:
+            raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-    # def _generate_unique_image_name(self, base_name):
-    #     """重複しない画像名を生成"""
-    #     counter = 1
-    #     while True:
-    #         candidate_name = f"{base_name}_{counter:03d}"
-    #         if not bpy.data.images.get(candidate_name):
-    #             return candidate_name
-    #         counter += 1
-    #         if counter > 999:  # 無限ループ防止
-    #             import time
-    #             return f"{base_name}_{int(time.time()) % 10000}"
+        return self._yp.active_layer_index
 
     def reset_ucupaint_to_clean_state(self):
         """ucupaintを完全にクリーンな状態にリセット（Operator使用）
@@ -315,33 +297,14 @@ class UcupaintApi:
         """
         self._ensure_yp()
 
-        # cleanup_result = {
-        #     'cleaned_count': 0,
-        #     'cleaned_images': [],
-        #     'errors': []
-        # }
-
         try:
             layer_count = len(self._yp.layers)
 
             if layer_count == 0:
                 print("✅ レイヤーなし - リセット不要")
-                # Krita関連画像の削除のみ実行
-                # cleaned_images = self._cleanup_krita_images_from_data_blocks()
-                # cleanup_result['cleaned_images'] = cleaned_images
-                # return cleanup_result
+                return
 
             print(f"🧹 UCUPaintクリーンアップ開始: {layer_count}個のレイヤーを削除")
-
-            # 画像情報を収集
-            # removed_images = []
-            # for layer in self._yp.layers:
-            #     try:
-            #         image = self.get_layer_image(layer)
-            #         if image:
-            #             removed_images.append(image.name)
-            #     except:
-            #         pass
 
             # 全レイヤーをOperatorで削除（後ろから削除）
             deleted_count = 0
@@ -358,22 +321,11 @@ class UcupaintApi:
                         if deleted_count % 5 == 0:  # 進捗表示
                             print(f"  削除中... [{deleted_count}/{layer_count}]")
                     else:
-                        # cleanup_result['errors'].append(f"レイヤー削除失敗: {result}")
-                        # print(f"⚠️ レイヤー削除失敗: {result}")
                         break
                 except Exception as e:
-                    # cleanup_result['errors'].append(f"レイヤー削除エラー: {str(e)}")
-                    # print(f"⚠️ レイヤー削除エラー: {str(e)}")
                     break
 
-            # Krita関連画像も削除
-            # cleaned_images = self._cleanup_krita_images_from_data_blocks()
-
-            # cleanup_result['cleaned_count'] = deleted_count
-            # cleanup_result['cleaned_images'] = cleaned_images
-
             print(f"✅ UCUPaintクリーンアップ完了: {deleted_count}個のレイヤーを削除")
-            # return cleanup_result
 
         except Exception as e:
             print(f"❌ UCUPaint完全リセットエラー: {str(e)}")
@@ -381,36 +333,10 @@ class UcupaintApi:
 
             traceback.print_exc()
 
-            # エラー時もフラグを解除
-            # try:
-            #     self._yp.halt_reconnect = False
-            #     self._yp.halt_update = False
-            # except:
-            #     pass
-
-            # cleanup_result['errors'].append(str(e))
-            # return cleanup_result
-
     def get_active_layer_index(self):
         """現在のアクティブレイヤーインデックスを取得"""
         self._ensure_yp()
         return self._yp.active_layer_index
-
-    # def _get_active_layer(self):
-    #     """現在のアクティブレイヤーを取得"""
-    #     self._ensure_yp()
-    #     active_index = self._yp.active_layer_index
-    #     if 0 <= active_index < len(self._yp.layers):
-    #         return self._yp.layers[active_index]
-    #     else:
-    #         return None
-
-    # def _get_layer_by_index(self, index: int) -> Optional[Layer.YLayer]:
-    #     """インデックスからレイヤーを取得"""
-    #     self._ensure_yp()
-    #     if 0 <= index < len(self._yp.layers):
-    #         return self._yp.layers[index]
-    #     return None
 
     def move_layer(
         self,
@@ -482,233 +408,6 @@ class UcupaintApi:
         except Exception as e:
             print(f"❌ レイヤー移動エラー: {operation_desc} - {str(e)}")
             raise ExternalAddonError(f"レイヤー移動エラー: {str(e)}")
-
-    # def _cleanup_krita_images_from_data_blocks(self):
-    #     """BlenderデータブロックからKrita関連画像を削除
-
-    #     Returns:
-    #         list: 削除した画像名のリスト
-    #     """
-    #     removed_images = []
-
-    #     try:
-    #         krita_images_to_remove = []
-
-    #         # Krita関連画像を特定
-    #         for img in bpy.data.images:
-    #             if hasattr(img, 'get'):
-    #                 is_krita_image = (img.get('krita_layer_id') or img.get('krita_layer_path'))
-    #                 if is_krita_image:
-    #                     krita_images_to_remove.append(img)
-
-    #         # Krita関連画像を削除
-    #         for img in krita_images_to_remove:
-    #             try:
-    #                 img_name = img.name
-    #                 # fake_userを無効化
-    #                 if img.use_fake_user:
-    #                     img.use_fake_user = False
-
-    #                 # 削除実行
-    #                 bpy.data.images.remove(img)
-    #                 removed_images.append(img_name)
-    #                 print(f"🗑️ Krita画像削除: '{img_name}'")
-    #             except Exception as e:
-    #                 print(f"⚠️ Krita画像削除エラー: '{img.name}' - {str(e)}")
-
-    #         if len(removed_images) > 0:
-    #             print(f"🧹 Krita関連画像 {len(removed_images)}個を削除しました")
-
-    #     except Exception as e:
-    #         print(f"⚠️ Krita画像クリーンアップエラー: {str(e)}")
-
-    #     return removed_images
-
-    # def get_layer_image(self, layer_index: int):
-    #     """UCUPaintレイヤーから画像を取得（統一インターフェイス）
-
-    #     Args:
-    #         layer: レイヤーオブジェクトまたはインデックス
-    #     """
-    #     self._ensure_yp()
-
-    #     # インデックスが渡された場合はレイヤーオブジェクトに変換
-    #     layer = self._get_layer_by_index(layer_index)
-    #     if not layer:
-    #         raise ExternalAddonError(f"レイヤーが見つかりません: {layer_index}")
-
-    #     layer_name = getattr(layer, 'name', 'unknown')
-    #     layer_type = getattr(layer, 'type', 'unknown')
-
-    #     # UCUPaintのget_layer_sourceを使用
-    #     source_node = common.get_layer_source(layer)
-
-    #     if source_node is None:
-    #         # グループレイヤーの場合は正常
-    #         if layer_type == 'GROUP':
-    #             return None
-    #         print(f"⚠️ source_nodeがNone - レイヤー '{layer_name}' (type: {layer_type}) にソースノードが見つかりません")
-    #         return None
-
-    #     if not hasattr(source_node, 'image'):
-    #         # GROUP_INPUTノードの場合は正常（グループレイヤー）
-    #         node_type = getattr(source_node, 'type', 'unknown')
-    #         if node_type == 'GROUP_INPUT':
-    #             return None
-    #         print(f"⚠️ source_nodeにimage属性がありません - レイヤー '{layer_name}', ノードタイプ: {node_type}")
-    #         return None
-
-    #     image = source_node.image
-
-    #     if image is None:
-    #         print(f"⚠️ source_node.imageがNone - レイヤー '{layer_name}' に画像が設定されていません")
-    #         return None
-
-    #     return image
-
-    # def _rename_layer_image_direct(self, layer: Layer.YLayer, target_layer_name: str):
-    #     """UCUPaintレイヤーから直接画像を取得してリネーム"""
-    #     # グループレイヤーの場合は画像リネームをスキップ
-    #     if layer.type != 'IMAGE':
-    #         raise ExternalAddonError(f"レイヤー '{getattr(layer, 'name', 'unknown')}' は画像レイヤーではありません")
-
-    #     # 統一インターフェイスで画像を取得
-    #     image = self.get_layer_image(layer)
-    #     if not image:
-    #         print(f"⚠️ レイヤー '{getattr(layer, 'name', 'unknown')}' に画像が関連付けられていません")
-    #         return self._rename_blender_image_for_layer_fallback(target_layer_name)
-
-    #     old_name = image.name
-
-    #     # 重複回避してリネーム
-    #     final_name = self._ensure_unique_image_name(target_layer_name)
-    #     image.name = final_name
-
-    #     print(f"📝 画像リネーム成功: '{old_name}' → '{final_name}' (UCUPaint直接取得)")
-    #     return True
-
-    # def collect_all_layer_images(self):
-    #     """UCUPaintの全image layerから画像を収集
-
-    #     Returns:
-    #         list: (layer_index, layer_name, image)のタプルのリスト
-    #     """
-    #     self._ensure_yp()
-    #     collected_images = []
-
-    #     for i, layer in enumerate(self._yp.layers):
-    #         layer_name = getattr(layer, 'name', 'unknown')
-    #         layer_type = getattr(layer, 'type', 'unknown')
-
-    #         # IMAGE タイプのレイヤーのみ処理
-    #         if layer_type == 'IMAGE':
-    #             try:
-    #                 image = self.get_layer_image(i)
-    #                 if image:
-    #                     collected_images.append((i, layer_name, image))
-    #                     print(f"📷 画像収集: [{i}] '{layer_name}' - {image.name}")
-    #             except Exception as e:
-    #                 print(f"⚠️ 画像取得エラー: [{i}] '{layer_name}' - {str(e)}")
-
-    #     print(f"✅ 収集完了: {len(collected_images)}個の画像")
-    #     return collected_images
-
-    # def get_active_layer_image(self):
-    #     """UCUPaintのアクティブレイヤーの画像を取得
-
-    #     Returns:
-    #         tuple: (layer_index, layer_name, image) または None
-    #     """
-    #     self._ensure_yp()
-
-    #     # アクティブレイヤーインデックスを取得
-    #     active_index = self._yp.active_layer_index
-    #     if active_index < 0 or active_index >= len(self._yp.layers):
-    #         return None
-
-    #     layer = self._yp.layers[active_index]
-    #     layer_name = getattr(layer, 'name', 'unknown')
-    #     layer_type = getattr(layer, 'type', 'unknown')
-
-    #     # IMAGE タイプのレイヤーのみ処理
-    #     if layer_type != 'IMAGE':
-    #         print(f"⚠️ アクティブレイヤー '{layer_name}' は画像レイヤーではありません (type: {layer_type})")
-    #         return None
-
-    #     try:
-    #         image = self.get_layer_image(active_index)
-    #         if image:
-    #             print(f"📷 アクティブレイヤー画像取得: [{active_index}] '{layer_name}' - {image.name}")
-    #             return (active_index, layer_name, image)
-    #     except Exception as e:
-    #         print(f"⚠️ アクティブレイヤー画像取得エラー: [{active_index}] '{layer_name}' - {str(e)}")
-
-    #     return None
-
-    # def set_layer_metadata(self, layer_index: int, key: str, value) -> bool:
-    #     """UCUPaintレイヤーにメタデータを設定
-
-    #     Args:
-    #         layer_index: レイヤーインデックス
-    #         key: メタデータのキー
-    #         value: 設定する値
-
-    #     Returns:
-    #         bool: 成功した場合True
-    #     """
-    #     self._ensure_yp()
-
-    #     if not (0 <= layer_index < len(self._yp.layers)):
-    #         print(f"⚠️ 無効なレイヤーインデックス: {layer_index}")
-    #         return False
-
-    #     layer = self._yp.layers[layer_index]
-
-    #     try:
-    #         # UCUPaintレイヤーのカスタムプロパティとして保存
-    #         setattr(layer, key, value)
-    #         return True
-    #     except Exception as e:
-    #         print(f"❌ メタデータ設定エラー: {str(e)}")
-    #         return False
-
-    # def get_layer_metadata(self, layer_index: int, key: str, default=None):
-    #     """UCUPaintレイヤーからメタデータを取得
-
-    #     Args:
-    #         layer_index: レイヤーインデックス
-    #         key: メタデータのキー
-    #         default: デフォルト値
-
-    #     Returns:
-    #         メタデータの値、存在しない場合はdefault
-    #     """
-    #     self._ensure_yp()
-
-    #     if not (0 <= layer_index < len(self._yp.layers)):
-    #         print(f"⚠️ 無効なレイヤーインデックス: {layer_index}")
-    #         return default
-
-    #     layer = self._yp.layers[layer_index]
-    #     return getattr(layer, key, default)
-
-    # def find_layer_by_metadata(self, key: str, value) -> int:
-    #     """メタデータからレイヤーを検索
-
-    #     Args:
-    #         key: 検索するメタデータのキー
-    #         value: 検索する値
-
-    #     Returns:
-    #         int: 見つかったレイヤーのインデックス、見つからない場合は-1
-    #     """
-    #     self._ensure_yp()
-
-    #     for i, layer in enumerate(self._yp.layers):
-    #         if getattr(layer, key, None) == value:
-    #             return i
-    #     return -1
-
 
 # グローバルインスタンス
 _ucupaint_importer = None
