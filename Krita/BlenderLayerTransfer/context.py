@@ -2,7 +2,7 @@ from typing import Any, TypedDict
 from PyQt5.QtCore import QObject, pyqtSignal, QReadWriteLock
 
 class ContextData(TypedDict, total=False):
-    image_magic_path: str
+    pass
 
 class GlobalContext(QObject):
     changed = pyqtSignal(str, object)  # (key, value)

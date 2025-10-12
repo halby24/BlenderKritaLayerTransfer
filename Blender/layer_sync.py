@@ -37,7 +37,7 @@ def _check_ucupaint_enabled() -> bool:
 @dataclass
 class Layer:
     id: str  # 内部管理用ID（順序番号）
-    original_id: str  # Kritaレイヤー元ID（ファイル名と一致）
+    original_id: str  # Painterレイヤー元ID（ファイル名と一致）
     name: str
     layer_type: LayerType
     depth: int
@@ -59,7 +59,7 @@ def flatten_layers(layers: list[LayerNode]) -> list[Layer]:
             # LayerNodeをLayerに変換（プロパティを含む）
             layer = Layer(
                 id=str(layer_id),
-                original_id=node.id,  # Kritaレイヤー元IDを保持
+                original_id=node.id,  # Painterレイヤー元IDを保持
                 name=node.name,
                 layer_type=node.layer_type,
                 depth=depth,
@@ -139,9 +139,9 @@ def _validate_image_path(filepath: str, base_directory: str) -> bool:
             print(f"❌ ディレクトリトラバーサル検出: {filepath}")
             return False
 
-        # PNGフォーマットのみ許可
-        if resolved.suffix.lower() != '.png':
-            print(f"❌ サポート外のフォーマット: {resolved.suffix} (PNGのみサポート)")
+        # PNG/EXRフォーマットのみ許可
+        if resolved.suffix.lower() not in ['.png', '.exr']:
+            print(f"❌ サポート外のフォーマット: {resolved.suffix} (.png/.exrのみサポート)")
             return False
 
         return True
@@ -214,11 +214,11 @@ def _load_or_create_image(filepath: str, layer_name: str, base_directory: str) -
         raise LayerSyncError(f"画像読み込みと透明画像生成の両方が失敗: {e}")
 
 
-def _map_blend_mode(krita_blend_mode: BlendMode) -> str:
-    """Kritaブレンドモード → ucupaintブレンドモード変換
+def _map_blend_mode(painter_blend_mode: BlendMode) -> str:
+    """Painterブレンドモード → ucupaintブレンドモード変換
 
     Args:
-        krita_blend_mode: Protocol Buffersで定義されたブレンドモード
+        painter_blend_mode: Protocol Buffersで定義されたブレンドモード
 
     Returns:
         ucupaintブレンドモード文字列（サポート外は"MIX"）
@@ -241,11 +241,11 @@ def _map_blend_mode(krita_blend_mode: BlendMode) -> str:
     }
 
     # マッピングテーブルから取得、サポート外は"MIX"にフォールバック
-    ucupaint_mode = blend_mode_map.get(krita_blend_mode, "MIX")
+    ucupaint_mode = blend_mode_map.get(painter_blend_mode, "MIX")
 
     # サポート外のブレンドモード使用時は警告ログを出力
-    if krita_blend_mode not in blend_mode_map:
-        print(f"⚠️ サポート外のブレンドモード: {krita_blend_mode.name} → MIX にフォールバック")
+    if painter_blend_mode not in blend_mode_map:
+        print(f"⚠️ サポート外のブレンドモード: {painter_blend_mode.name} → MIX にフォールバック")
 
     return ucupaint_mode
 
@@ -277,8 +277,19 @@ def _create_paint_layer(
     Raises:
         LayerSyncError: 画像読み込み/レイヤー作成失敗時
     """
-    # レイヤーIDからファイルパスを構築
-    filepath = f"{directory}/{layer.original_id}.png"
+    # レイヤーIDからファイルパスを構築（.exrを優先、.pngにフォールバック）
+    exr_filepath = f"{directory}/{layer.original_id}.exr"
+    png_filepath = f"{directory}/{layer.original_id}.png"
+
+    # .exrファイルを優先的に使用
+    if Path(exr_filepath).exists():
+        filepath = exr_filepath
+        print(f"📁 .exr形式を使用: {filepath}")
+    elif Path(png_filepath).exists():
+        filepath = png_filepath
+        print(f"📁 .png形式にフォールバック: {filepath}")
+    else:
+        filepath = exr_filepath  # デフォルトは.exr（透明画像生成用）
 
     # 画像を読み込むか透明画像を生成
     try:

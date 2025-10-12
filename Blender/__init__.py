@@ -23,12 +23,12 @@ from .ui_panels import ui_classes
 from .properties import property_classes, AddonProperties
 from .operators import operator_classes
 bl_info = {
-    "name": "Blender Krita Layer Transfer",
-    "author": "Your Name",
+    "name": "Blender Layer Transfer",
+    "author": "HALBY",
     "version": (1, 0, 0),
     "blender": (4, 5, 0),
-    "location": "View3D > Sidebar > Krita Transfer",
-    "description": "Transfer layers between Blender and Krita",
+    "location": "View3D > Sidebar > Layer Transfer",
+    "description": "Transfer layers between Blender and Painter",
     "warning": "",
     "doc_url": "",
     "category": "Import-Export",
@@ -52,7 +52,7 @@ def register():
         type=AddonProperties
     )
 
-    print("Blender Krita Layer Transfer: アドオンが有効化されました")
+    print("Blender Layer Transfer: アドオンが有効化されました")
 
 
 def unregister():
@@ -63,7 +63,7 @@ def unregister():
     # プロパティグループを削除
     del bpy.types.Scene.layer_transfer_props
 
-    print("Blender Krita Layer Transfer: アドオンが無効化されました")
+    print("Blender Layer Transfer: アドオンが無効化されました")
 
 
 if __name__ == "__main__":

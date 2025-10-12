@@ -73,7 +73,7 @@ class AddonProperties(PropertyGroup):
     # 画像保存ディレクトリ設定
     image_directory: StringProperty(
         name="Image Directory",
-        description="Kritaから画像を書き出すディレクトリパス",
+        description="Painterから画像を書き出すディレクトリパス",
         default="",
         subtype="DIR_PATH",
     )
@@ -84,42 +84,6 @@ class AddonProperties(PropertyGroup):
         name="Image Collection",
         description="保持しているBlenderイメージのコレクション"
     )
-
-
-    # Kritaレイヤー一覧
-    # krita_layers: CollectionProperty(type=ExternalLayerItem)
-    # selected_layer_index: IntProperty(default=-1)
-
-    # UIモード切り替え
-    # mode: EnumProperty(
-    #     name="Mode",
-    #     description="UIモードの選択",
-    #     items=[
-    #         ("SIMPLE", "Simple Mode", "シンプルモード"),
-    #         ("UCUPAINT", "Ucupaint Mode", "Ucupaintモード"),
-    #     ],
-    #     default="SIMPLE",
-    # )
-
-    # アクティブグループ管理
-    # active_group_id: StringProperty(
-    #     name="Active Group ID",
-    #     description="最後にインポートしたアクティブグループのレイヤーID",
-    #     default="",
-    # )
-
-    # active_group_name: StringProperty(
-    #     name="Active Group Name",
-    #     description="最後にインポートしたアクティブグループ名",
-    #     default="",
-    # )
-
-    # 自動クリーンアップ設定
-    # auto_cleanup_on_group_change: BoolProperty(
-    #     name="Auto Cleanup on Group Change",
-    #     description="グループ切り替え時に既存のucupaintレイヤーを自動クリーンアップ",
-    #     default=True,
-    # )
 
 
 # 登録用のクラスリスト

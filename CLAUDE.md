@@ -18,6 +18,8 @@ Kiro-style Spec Driven Development implementation using claude code slash comman
 - **krita-layer-sync**: Kritaからレイヤーが送信された際にucupaintに反映する機能
 - **krita-document-metadata-callback**: ドキュメント開封時コールバックでメタデータを読み込む機能
 - **grpc-standard-error-migration**: gRPC標準エラー機構への移行
+- **github-actions-release-automation**: GitHub ActionsでKritaとBlenderプラグインをReleaseとして自動出力
+- **krita-pixeldata-openexr-export**: Kritaからの画像書き出しをpixelData()とOpenEXR形式に変更
 - Check `.kiro/specs/` for active specifications
 - Use `/kiro:spec-status [feature-name]` to check progress
 

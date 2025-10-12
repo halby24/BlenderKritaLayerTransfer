@@ -113,18 +113,6 @@ class BLTDocker(DockWidget):
         transfer_group.setLayout(transfer_layout)
         layout.addWidget(transfer_group)
 
-        # デバッグ設定
-        debug_group = QGroupBox("デバッグ")
-        debug_layout = QVBoxLayout()
-
-        # debugpyボタン
-        self.debugpy_button = QPushButton("デバッガーを起動 (Port 5678)")
-        self.debugpy_button.clicked.connect(self.operations.action_run_debugpy)
-        debug_layout.addWidget(self.debugpy_button)
-
-        debug_group.setLayout(debug_layout)
-        layout.addWidget(debug_group)
-
         # タイムアウト設定グループ
         timeout_group = QGroupBox("タイムアウト設定")
         timeout_layout = QGridLayout()

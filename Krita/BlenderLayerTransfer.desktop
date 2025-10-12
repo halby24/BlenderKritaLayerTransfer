@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Service
 ServiceTypes=Krita/PythonPlugin
-X-KDE-Library=BlenderKritaLayerTransfer
+X-KDE-Library=BlenderLayerTransfer
 X-Python-2-Compatible=false
 X-Krita-Manual=Manual.html
-Name=Blender Krita Layer Transfer
+Name=Blender Layer Transfer
 Comment=BlenderとKrita間でレイヤーデータを双方向転送するXMLRPCサーバープラグイン

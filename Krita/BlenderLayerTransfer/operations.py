@@ -446,46 +446,73 @@ class Operations:
                     self.log(f"ディレクトリ作成失敗: {str(e)}", "ERROR")
                     return
 
-            # 各レイヤーをエクスポート
-            success_count = 0
+            # ドキュメント情報を取得
+            doc = layer_manager.get_active_document()
+            if not doc:
+                self.log("アクティブなドキュメントが取得できません", "ERROR")
+                return
+
+            width = doc.width()
+            height = doc.height()
+            color_depth = doc.colorDepth()
+            color_model = doc.colorModel()
+
+            # 各レイヤーからpixelData()を同期的に取得し、非同期エクスポートタスクを生成
+            export_tasks = []
             skip_count = 0
-            exported_layers: list[Tuple[Node, str]] = []  # エクスポートに成功したレイヤー情報を保持
+            layer_info: list[Tuple[str, str]] = []  # (layer_id, layer_name)
 
             for node in image_nodes:
                 layer_id = node.uniqueId().toString()
                 layer_name = node.name()
-                export_path = os.path.join(directory, f"{layer_id}.png")
+                export_path = os.path.join(directory, f"{layer_id}.exr")
 
-                result = layer_manager.export_layer_to_path(layer_id, export_path)
-                if result is True:
-                    success_count += 1
-                    exported_layers.append((node, export_path))
-                    self.log(f"  エクスポート成功: {layer_name}", 'INFO')
-                elif result is None:
+                # 境界チェック
+                bounds = node.bounds()
+                if bounds.isEmpty():
                     skip_count += 1
                     self.log(f"  スキップ: {layer_name} (画像なし)", 'INFO')
-                else:
-                    self.log(f"  エクスポート失敗: {layer_name}", 'ERROR')
+                    continue
 
-            self.log(f"エクスポート完了: {success_count}/{len(image_nodes)}個 (スキップ: {skip_count}個)", 'SUCCESS')
+                # pixelData()でピクセルデータを取得
+                pixel_data = node.pixelData(0, 0, width, height)
+                if not pixel_data:
+                    self.log(f"  エクスポート失敗: {layer_name} (ピクセルデータ取得失敗)", 'ERROR')
+                    continue
 
-            # エクスポートされた画像を一括でキャンバスサイズに拡張
-            if exported_layers:
-                self.log(f"{len(exported_layers)}個の画像をキャンバスサイズに拡張中...", 'INFO')
+                # QByteArrayをbytesに変換
+                pixel_data_bytes = bytes(pixel_data)
 
-                # 非同期タスクを作成して並列実行
-                async def extend_all():
-                    tasks = [
-                        layer_manager.extend_exported_layer_to_canvas_async(node, export_path)
-                        for node, export_path in exported_layers
-                    ]
-                    return await asyncio.gather(*tasks)
+                # 非同期エクスポートタスクを生成
+                task = layer_manager.export_layer_to_path_async(
+                    layer_id, export_path, pixel_data_bytes,
+                    width, height, color_depth, color_model
+                )
+                export_tasks.append(task)
+                layer_info.append((layer_id, layer_name))
 
-                # 同期的に非同期処理を実行
-                results = asyncio.run(extend_all())
-                extend_success = sum(1 for r in results if r)
+            # 全タスクを並列実行
+            if export_tasks:
+                self.log(f"{len(export_tasks)}個のレイヤーを並列エクスポート中...", 'INFO')
 
-                self.log(f"拡張完了: {extend_success}/{len(exported_layers)}個", 'SUCCESS')
+                async def export_all():
+                    return await asyncio.gather(*export_tasks)
+
+                results = asyncio.run(export_all())
+
+                # 結果を集計
+                success_count = sum(1 for r in results if r is True)
+                fail_count = sum(1 for r in results if r is False)
+
+                for (layer_id, layer_name), result in zip(layer_info, results):
+                    if result is True:
+                        self.log(f"  エクスポート成功: {layer_name}", 'INFO')
+                    else:
+                        self.log(f"  エクスポート失敗: {layer_name}", 'ERROR')
+
+                self.log(f"エクスポート完了: 成功 {success_count}/{len(image_nodes)}個, スキップ {skip_count}個, 失敗 {fail_count}個", 'SUCCESS')
+            else:
+                self.log(f"エクスポート対象なし (スキップ: {skip_count}個)", 'WARNING')
 
         def handle_success(success: bool):
             # success=Trueの場合のみこのコールバックが呼ばれる
@@ -519,26 +546,6 @@ class Operations:
 
         # TODO: _save_and_load_images_implの実装後に同様の処理を追加
         self.log("この機能は現在実装中です", "WARNING")
-
-    def action_run_debugpy(self):
-        """debugpyデバッガーを起動"""
-        debug_port = 5678  # デフォルトのデバッグポート
-
-        try:
-            # 既にリスナーが起動しているかチェック
-            debugpy.listen(("localhost", debug_port))
-            self.log(f"デバッガーを起動しました (ポート: {debug_port})", "SUCCESS")
-            self.log("VSCode等からアタッチ待機中...", "INFO")
-
-            # 必要に応じてブレークポイントで待機
-            debugpy.wait_for_client()  # クライアント接続まで待機する場合
-        except RuntimeError as e:
-            if "already listening" in str(e).lower():
-                self.log(f"デバッガーは既に起動しています (ポート: {debug_port})", "WARNING")
-            else:
-                self.log(f"デバッガー起動エラー: {str(e)}", "ERROR")
-        except Exception as e:
-            self.log(f"デバッガー起動に失敗しました: {str(e)}", "ERROR")
 
     def _get_client(self) -> BlenderRPCClient:
         """RPCクライアントを取得"""

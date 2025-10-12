@@ -4,6 +4,7 @@ from .ui import BLTDocker
 from .context import ctx
 from krita import *
 from PyKrita.krita import *
+from PyQt5.QtCore import *
 
 class BLTExtension(Extension):
 

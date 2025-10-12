@@ -18,11 +18,11 @@ import importlib.util
 class VIEW3D_PT_ucupaint_error(Panel):
     """ucupaintがない場合のエラーパネル"""
 
-    bl_label = "Krita Layer Transfer"
+    bl_label = "Layer Transfer"
     bl_idname = "VIEW3D_PT_ucupaint_error"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Krita Transfer"
+    bl_category = "Layer Transfer"
 
     @classmethod
     def poll(cls, context: Context):
@@ -53,14 +53,14 @@ class VIEW3D_PT_ucupaint_error(Panel):
         col.label(text="4. Restart Blender")
 
 
-class VIEW3D_PT_krita_transfer(Panel):
+class VIEW3D_PT_layer_transfer(Panel):
     """サイドバーパネル"""
 
-    bl_label = "Krita Layer Transfer"
-    bl_idname = "VIEW3D_PT_krita_transfer"
+    bl_label = "Layer Transfer"
+    bl_idname = "VIEW3D_PT_layer_transfer"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Krita Transfer"
+    bl_category = "Layer Transfer"
 
     @classmethod
     def poll(cls, contex: Context):
@@ -74,7 +74,7 @@ class VIEW3D_PT_krita_transfer(Panel):
 
         # サーバー接続設定
         box = layout.box()
-        box.label(text="Krita Server Connection:", icon="NETWORK_DRIVE")
+        box.label(text="Server Connection:", icon="NETWORK_DRIVE")
 
         row = box.row(align=True)
         row.prop(props.rpc, "host", text="Host")
@@ -114,5 +114,5 @@ class VIEW3D_PT_krita_transfer(Panel):
 # UIクラスのリスト（登録用）
 ui_classes = [
     VIEW3D_PT_ucupaint_error,
-    VIEW3D_PT_krita_transfer,
+    VIEW3D_PT_layer_transfer,
 ]
