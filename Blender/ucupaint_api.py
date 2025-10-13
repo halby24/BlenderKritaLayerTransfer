@@ -372,6 +372,13 @@ class UcupaintApi:
 
             print(f"✅ UCUPaintクリーンアップ完了: {deleted_count}個のレイヤーを削除")
 
+            # 孤立したデータブロック（画像など）もクリーンアップして完全な初期状態に戻す
+            try:
+                bpy.ops.outliner.orphans_purge(do_recursive=True)
+                print("🧽 Blender孤立データを削除")
+            except Exception as purge_error:
+                print(f"⚠️ 孤立データ削除に失敗: {purge_error}")
+
         except Exception as e:
             print(f"❌ UCUPaint完全リセットエラー: {str(e)}")
             import traceback

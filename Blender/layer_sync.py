@@ -1,3 +1,4 @@
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 import bpy
@@ -109,6 +110,9 @@ def create_layers(context: Context, layers: list[Layer], directory: str) -> None
     _check_ucupaint_enabled()
 
     ucupaint_api = UcupaintApi()
+
+    # 既存のucupaintレイヤーを全削除してから同期を開始
+    ucupaint_api.reset_ucupaint_to_clean_state()
     expected_depth = 0
 
     for layer in layers:
@@ -211,7 +215,16 @@ def _load_or_create_image(filepath: str, layer_name: str, base_directory: str) -
         image = bpy.data.images.new(
             name=layer_name, width=1024, height=1024, alpha=True, float_buffer=False
         )
-        print(f"🆕 透明画像生成: '{layer_name}' (1024x1024 RGBA)")
+        # Ensure the generated placeholder has zero alpha instead of opaque black.
+        image.generated_color = (0.0, 0.0, 0.0, 0.0)
+        try:
+            channel_count = len(image.pixels)
+            transparent_pixels = array('f', [0.0]) * channel_count
+            image.pixels.foreach_set(transparent_pixels)
+            image.update()
+        except Exception as fill_error:
+            print(f"🚫 生成画像の全ピクセル初期化に失敗: {fill_error}")
+        print(f"🆕 透明画像生成: '{layer_name}' (1024x1024 RGBA, alpha=0)")
         return image
     except Exception as e:
         raise LayerSyncError(f"画像読み込みと透明画像生成の両方が失敗: {e}")
