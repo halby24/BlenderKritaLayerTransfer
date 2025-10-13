@@ -32,6 +32,20 @@ except ImportError as e:
 logger = logging.getLogger(__name__)
 
 
+def _mode_to_operator_argument(mode: str) -> str:
+    """Map context mode names to bpy.ops.object.mode_set arguments."""
+    if mode.startswith("EDIT_") and mode != "EDIT_GPENCIL":
+        return "EDIT"
+
+    mapping = {
+        "PAINT_TEXTURE": "TEXTURE_PAINT",
+        "PAINT_VERTEX": "VERTEX_PAINT",
+        "PAINT_WEIGHT": "WEIGHT_PAINT",
+    }
+
+    return mapping.get(mode, mode)
+
+
 class BlenderService(BlenderBase):
     """Blender側のRPCサービス実装"""
 
@@ -68,7 +82,42 @@ class BlenderService(BlenderBase):
             import bpy
 
             context = bpy.context
-            layer_sync.create_layers(context, flattened_layers, directory)
+            original_mode = context.mode
+            mode_changed = False
+
+            if original_mode != "OBJECT":
+                if not bpy.ops.object.mode_set.poll():
+                    raise layer_sync.LayerSyncError(
+                        f"Object Mode switch is not available for the current context (mode='{original_mode}')."
+                    )
+
+                try:
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                    mode_changed = True
+                except Exception as change_error:
+                    raise layer_sync.LayerSyncError(
+                        f"Failed to switch to Object Mode: {change_error}"
+                    )
+
+            try:
+                layer_sync.create_layers(context, flattened_layers, directory)
+            finally:
+                if mode_changed:
+                    restore_mode = _mode_to_operator_argument(original_mode)
+                    if restore_mode != "OBJECT" and bpy.ops.object.mode_set.poll():
+                        try:
+                            bpy.ops.object.mode_set(mode=restore_mode)
+                        except Exception as restore_error:
+                            logger.warning(
+                                "Failed to restore mode '%s' after Object Mode operations: %s",
+                                original_mode,
+                                restore_error,
+                            )
+                    elif restore_mode != "OBJECT":
+                        logger.warning(
+                            "Skipping mode restore to '%s'; mode_set operator is not available.",
+                            original_mode,
+                        )
 
         # ディスパッチャーを作成してタスク実行（タイムアウト適用）
         dispatcher = MainThreadDispatcher(create_layers_task)
