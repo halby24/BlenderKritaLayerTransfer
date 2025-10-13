@@ -6,10 +6,10 @@ import asyncio
 import os
 from datetime import datetime
 from krita import Krita
-from PyKrita.krita import Document, Node
 from .rpc_client import BlenderRPCClient
 from .gen.layer_transfer import LayerNode, PingRequest, PushStructureRequest
 from .layer import LayerManager
+from .metadata_service import DocumentMetadataService
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.const import Status
 
@@ -31,7 +31,8 @@ class Operations:
         """初期化"""
         self.ui_values: Dict[str, Any] = {}
         self.ui_setters: Dict[str, Callable[[Any], None]] = {}
-        self.log: Callable[[str, str], None] = self._default_log
+        self._log: Callable[[str, str], None] = self._default_log
+        self.metadata_service = DocumentMetadataService(self._log)
         self.layer_manager = LayerManager()
 
     def load_directory_from_metadata(self):
@@ -48,7 +49,7 @@ class Operations:
                 return
 
             # メタデータから保存ディレクトリを取得
-            saved_dir = self._get_metadata_directory(doc)
+            saved_dir = self.metadata_service.get_save_directory(doc)
             if saved_dir:
                 self.set_ui_value("directory", saved_dir)
                 self.log(
@@ -68,146 +69,6 @@ class Operations:
         except Exception as e:
             self.log(f"ディレクトリ読み込み失敗: {str(e)}", "ERROR")
 
-    def _get_metadata_directory(self, doc: Document) -> Optional[str]:
-        """ドキュメントのメタデータから保存ディレクトリを取得"""
-        try:
-            # Kritaのメタデータからディレクトリを取得
-            # メタデータキー: "blt_save_directory"
-            annotation = doc.annotation("blt_save_directory")
-            if annotation:
-                import json
-
-                raw_data = annotation.data()
-                # bytesの場合はデコードしてからjson.loads
-                if isinstance(raw_data, bytes):
-                    json_str = raw_data.decode("utf-8")
-                else:
-                    json_str = str(raw_data)
-                data = json.loads(json_str)
-                return data.get("directory", None)
-        except Exception:
-            self.log("メタデータ取得失敗", "WARNING")
-        return None
-
-    def _get_metadata_timeouts(self, doc: Document) -> Dict[str, float]:
-        """ドキュメントのメタデータからタイムアウト値を取得"""
-        try:
-            annotation = doc.annotation("blt_timeout_settings")
-            if annotation:
-                import json
-
-                raw_data = annotation.data()
-                if isinstance(raw_data, bytes):
-                    json_str = raw_data.decode("utf-8")
-                else:
-                    json_str = str(raw_data)
-                data = json.loads(json_str)
-                return data
-        except Exception:
-            pass
-        return {}
-
-    def _set_metadata_timeouts(self, doc: Document, timeouts: Dict[str, float]) -> bool:
-        """ドキュメントのメタデータにタイムアウト値を設定"""
-        try:
-            import json
-            from PyQt5.QtCore import QByteArray
-
-            json_str = json.dumps(timeouts)
-            doc.setAnnotation(
-                "blt_timeout_settings",
-                "Blender Layer Transfer Timeout Settings",
-                QByteArray(json_str.encode()),
-            )
-            return True
-        except Exception as e:
-            self.log(f"タイムアウト設定のメタデータ保存失敗: {str(e)}", "ERROR")
-            return False
-
-    def _set_metadata_directory(self, doc: Document, directory: str) -> bool:
-        """ドキュメントのメタデータに保存ディレクトリを設定"""
-        try:
-            import json
-            from PyQt5.QtCore import QByteArray
-
-            # メタデータを作成
-            data = {"directory": directory}
-            json_str = json.dumps(data)
-
-            # アノテーションとして保存
-            doc.setAnnotation(
-                "blt_save_directory",
-                "Blender Layer Transfer Save Directory",
-                QByteArray(json_str.encode()),
-            )
-            return True
-        except Exception as e:
-            self.log(f"メタデータ保存失敗: {str(e)}", "ERROR")
-            return False
-
-    def _get_metadata_last_export(self, doc: Document) -> Dict[str, float]:
-        """ドキュメントメタデータからblt_last_exportを読み込む"""
-        try:
-            annotation = doc.annotation("blt_last_export")
-            if annotation:
-                import json
-
-                raw_data = annotation.data()
-                if isinstance(raw_data, bytes):
-                    json_str = raw_data.decode("utf-8")
-                else:
-                    json_str = str(raw_data)
-                data = json.loads(json_str)
-                return data
-        except Exception:
-            pass
-        return {}
-
-    def _set_metadata_last_export(self, doc: Document, last_export: Dict[str, float]) -> bool:
-        """ドキュメントメタデータにblt_last_exportを保存"""
-        try:
-            import json
-            from PyQt5.QtCore import QByteArray
-
-            json_str = json.dumps(last_export)
-            doc.setAnnotation(
-                "blt_last_export",
-                "Blender Layer Transfer Last Export Times",
-                QByteArray(json_str.encode()),
-            )
-            return True
-        except Exception as e:
-            self.log(f"エクスポート時刻メタデータ保存失敗: {str(e)}", "ERROR")
-            return False
-
-    def _set_metadata_last_import(self, doc: Document, layer_id: str, import_time: float) -> bool:
-        """ドキュメントメタデータにblt_last_import[layer_id]を保存"""
-        try:
-            import json
-            from PyQt5.QtCore import QByteArray
-
-            annotation = doc.annotation("blt_last_import")
-            if annotation:
-                raw_data = annotation.data()
-                if isinstance(raw_data, bytes):
-                    json_str = raw_data.decode("utf-8")
-                else:
-                    json_str = str(raw_data)
-                last_import = json.loads(json_str)
-            else:
-                last_import = {}
-
-            last_import[layer_id] = import_time
-            json_str = json.dumps(last_import)
-            doc.setAnnotation(
-                "blt_last_import",
-                "Blender Layer Transfer Last Import Times",
-                QByteArray(json_str.encode()),
-            )
-            return True
-        except Exception as e:
-            self.log(f"読み込み時刻メタデータ保存失敗: {str(e)}", "ERROR")
-            return False
 
     def _save_directory_to_metadata(self, directory: str):
         """現在のディレクトリをメタデータに保存"""
@@ -216,7 +77,7 @@ class Operations:
             if app:
                 doc = app.activeDocument()
                 if doc:
-                    success = self._set_metadata_directory(doc, directory)
+                    success = self.metadata_service.set_save_directory(doc, directory)
                     if success:
                         self.log(f"ディレクトリをメタデータに保存: {directory}", "INFO")
         except Exception as e:
@@ -288,7 +149,7 @@ class Operations:
                             timeouts[request_type] = float(timeout_value)
 
                     if timeouts:
-                        success = self._set_metadata_timeouts(doc, timeouts)
+                        success = self.metadata_service.set_timeouts(doc, timeouts)
                         if success:
                             self.log(f"タイムアウト設定をメタデータに保存", "INFO")
         except Exception as e:
@@ -308,7 +169,7 @@ class Operations:
                 return
 
             # メタデータからタイムアウト値を取得
-            timeouts = self._get_metadata_timeouts(doc)
+            timeouts = self.metadata_service.get_timeouts(doc)
             if timeouts:
                 for request_type, timeout_value in timeouts.items():
                     timeout_key = f"timeout_{request_type}"
@@ -358,6 +219,16 @@ class Operations:
         timestamp = datetime.now().strftime("%H:%M:%S")
         formatted_msg = f"[{timestamp}] [{level}] {message}"
         print(formatted_msg)
+
+    @property
+    def log(self) -> Callable[[str, str], None]:
+        return self._log
+
+    @log.setter
+    def log(self, logger: Callable[[str, str], None]) -> None:
+        self._log = logger
+        if hasattr(self, "metadata_service"):
+            self.metadata_service.set_logger(logger)
 
     def _run_async(
         self,
@@ -709,7 +580,7 @@ class Operations:
             return
 
         # メタデータから最終エクスポート時刻を読み込み
-        last_export = self._get_metadata_last_export(doc)
+        last_export = self.metadata_service.get_last_export(doc)
 
         # SaveAllImages RPCを呼び出し
         try:
@@ -796,7 +667,7 @@ class Operations:
 
                 # 読み込み時刻を記録
                 import_time = time.time()
-                self._set_metadata_last_import(doc, layer_id, import_time)
+                self.metadata_service.set_last_import(doc, layer_id, import_time)
 
             except Exception as e:
                 self.log(f"  読み込み失敗: {layer.name()} - {str(e)}", "ERROR")
