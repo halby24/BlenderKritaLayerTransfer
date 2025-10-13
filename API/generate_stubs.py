@@ -108,6 +108,7 @@ def generate_stubs(languages: Optional[List[str]] = None) -> bool:
 
     api_dir = get_api_directory()
     proto_dir = api_dir / "schemas"
+    project_root = api_dir.parent
 
     print(f"Script directory: {api_dir}")
     print(f"Proto files directory: {proto_dir}")
@@ -116,9 +117,16 @@ def generate_stubs(languages: Optional[List[str]] = None) -> bool:
 
     for language in languages:
         if language.lower() == "python":
-            output_dir = api_dir / "gen" / "python"
-            print(f"Output directory (Python): {output_dir}")
-            if not generate_python_stubs(api_dir, proto_dir, output_dir):
+            # BlenderとKrita/BlenderLayerTransferの両方にgen配下に生成
+            blender_output = project_root / "Blender" / "gen"
+            krita_output = project_root / "Krita" / "BlenderLayerTransfer" / "gen"
+
+            print(f"Output directory (Python - Blender): {blender_output}")
+            if not generate_python_stubs(api_dir, proto_dir, blender_output):
+                success = False
+
+            print(f"Output directory (Python - Krita): {krita_output}")
+            if not generate_python_stubs(api_dir, proto_dir, krita_output):
                 success = False
 
         elif language.lower() == "typescript":

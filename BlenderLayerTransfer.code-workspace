@@ -1,0 +1,25 @@
+{
+	"folders": [
+		{
+			"name": "Root",
+			"path": "."
+		},
+		{
+			"name": "Blender",
+			"path": "Blender"
+		},
+		{
+			"name": "Krita",
+			"path": "Krita/BlenderLayerTransfer"
+		}
+	],
+	"settings": {
+		"python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+		"python.analysis.extraPaths": [
+			"${env:APPDATA}/Blender Foundation/Blender/4.5/extensions/blender_org",
+		],
+		"blender.additionalArguments": [
+			"--debug"
+		]
+	}
+}

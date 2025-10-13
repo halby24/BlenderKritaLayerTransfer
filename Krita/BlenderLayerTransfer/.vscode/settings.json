@@ -1,0 +1,8 @@
+{
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+    "python.analysis.extraPaths": [
+        "C:/Program Files/Krita (x64)/lib/krita-python-libs",
+        "${env:APPDATA}/Krita/pykrita",
+        "${workspaceFolder}/../../API/gen/python"
+    ]
+}

@@ -8,18 +8,14 @@ from datetime import datetime
 from krita import Krita
 from PyKrita.krita import Document, Node
 from .rpc_client import BlenderRPCClient
-from layer_transfer import (
-    LayerNode,
-    PingRequest,
-    PushStructureRequest
-)
-import debugpy # type: ignore
+from .gen.layer_transfer import LayerNode, PingRequest, PushStructureRequest
 from .layer import LayerManager
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.const import Status
 
-T = TypeVar('T')
-Ts = TypeVarTuple('Ts')
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+
 
 class Operations:
     """Krita-Blender間の操作を管理"""
@@ -53,7 +49,9 @@ class Operations:
             saved_dir = self._get_metadata_directory(doc)
             if saved_dir:
                 self.set_ui_value("directory", saved_dir)
-                self.log(f"ドキュメントからディレクトリを読み込み: {saved_dir}", "SUCCESS")
+                self.log(
+                    f"ドキュメントからディレクトリを読み込み: {saved_dir}", "SUCCESS"
+                )
             elif doc.fileName():
                 # メタデータがない場合はファイルパスからデフォルトを生成
                 file_dir = os.path.dirname(doc.fileName())
@@ -61,7 +59,9 @@ class Operations:
                 self.set_ui_value("directory", default_dir)
                 self.log(f"デフォルトディレクトリを設定: {default_dir}", "INFO")
             else:
-                self.log("ドキュメントにファイルパスが保存されていませんでした", "WARNING")
+                self.log(
+                    "ドキュメントにファイルパスが保存されていませんでした", "WARNING"
+                )
 
         except Exception as e:
             self.log(f"ディレクトリ読み込み失敗: {str(e)}", "ERROR")
@@ -74,10 +74,11 @@ class Operations:
             annotation = doc.annotation("blt_save_directory")
             if annotation:
                 import json
+
                 raw_data = annotation.data()
                 # bytesの場合はデコードしてからjson.loads
                 if isinstance(raw_data, bytes):
-                    json_str = raw_data.decode('utf-8')
+                    json_str = raw_data.decode("utf-8")
                 else:
                     json_str = str(raw_data)
                 data = json.loads(json_str)
@@ -92,9 +93,10 @@ class Operations:
             annotation = doc.annotation("blt_timeout_settings")
             if annotation:
                 import json
+
                 raw_data = annotation.data()
                 if isinstance(raw_data, bytes):
-                    json_str = raw_data.decode('utf-8')
+                    json_str = raw_data.decode("utf-8")
                 else:
                     json_str = str(raw_data)
                 data = json.loads(json_str)
@@ -110,9 +112,11 @@ class Operations:
             from PyQt5.QtCore import QByteArray
 
             json_str = json.dumps(timeouts)
-            doc.setAnnotation("blt_timeout_settings",
-                             "Blender Layer Transfer Timeout Settings",
-                             QByteArray(json_str.encode()))
+            doc.setAnnotation(
+                "blt_timeout_settings",
+                "Blender Layer Transfer Timeout Settings",
+                QByteArray(json_str.encode()),
+            )
             return True
         except Exception as e:
             self.log(f"タイムアウト設定のメタデータ保存失敗: {str(e)}", "ERROR")
@@ -129,9 +133,11 @@ class Operations:
             json_str = json.dumps(data)
 
             # アノテーションとして保存
-            doc.setAnnotation("blt_save_directory",
-                             "Blender Layer Transfer Save Directory",
-                             QByteArray(json_str.encode()))
+            doc.setAnnotation(
+                "blt_save_directory",
+                "Blender Layer Transfer Save Directory",
+                QByteArray(json_str.encode()),
+            )
             return True
         except Exception as e:
             self.log(f"メタデータ保存失敗: {str(e)}", "ERROR")
@@ -184,7 +190,10 @@ class Operations:
         """
         # 値の検証
         if timeout <= 0 or timeout > 1000:
-            self.log(f"無効なタイムアウト値: {timeout}秒（1-1000秒の範囲で指定してください）", "ERROR")
+            self.log(
+                f"無効なタイムアウト値: {timeout}秒（1-1000秒の範囲で指定してください）",
+                "ERROR",
+            )
             return False
 
         # UI値として保存
@@ -284,12 +293,14 @@ class Operations:
         formatted_msg = f"[{timestamp}] [{level}] {message}"
         print(formatted_msg)
 
-    def _run_async(self,
-                   async_func: Callable[[Unpack[Ts]], Coroutine[Any, Any, T]],
-                   *args: Unpack[Ts],
-                   on_success: Optional[Callable[[T], None]] = None,
-                   on_error: Optional[Callable[[Exception], None]] = None,
-                   request_type: Optional[str] = None) -> None:
+    def _run_async(
+        self,
+        async_func: Callable[[Unpack[Ts]], Coroutine[Any, Any, T]],
+        *args: Unpack[Ts],
+        on_success: Optional[Callable[[T], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
+        request_type: Optional[str] = None,
+    ) -> None:
         """非同期関数を同期的に実行する共通処理（エラーハンドリング強化版）
 
         Args:
@@ -363,17 +374,19 @@ class Operations:
 
             # デバッグモード時はスタックトレースを出力
             import traceback
+
             self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
 
             if on_error:
                 on_error(e)
         except Exception as e:
             import traceback
+
             if on_error:
                 on_error(e)
             else:
                 self.log(f"エラーが発生しました: {str(e)}", "ERROR")
-                if hasattr(e, '__traceback__'):
+                if hasattr(e, "__traceback__"):
                     self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
 
     # UI用のアクション関数
@@ -383,12 +396,14 @@ class Operations:
         port = self.get_ui_value("port", 50051)
         timeout = self.get_timeout("ping")
 
-        self.log(f"Ping送信中... ({host}:{port}, タイムアウト: {timeout}秒)", 'INFO')
+        self.log(f"Ping送信中... ({host}:{port}, タイムアウト: {timeout}秒)", "INFO")
         self._run_async(
             self._ping_impl,
             timeout,
-            on_success=lambda result: self.log(f"Ping成功: タイムスタンプ {result}", "SUCCESS"),
-            request_type="ping"
+            on_success=lambda result: self.log(
+                f"Ping成功: タイムスタンプ {result}", "SUCCESS"
+            ),
+            request_type="ping",
         )
 
     def action_push_structure(self):
@@ -400,6 +415,7 @@ class Operations:
 
         # 選択中のレイヤーを取得
         from .layer import LayerManager
+
         layer_manager = LayerManager()
         selected_layer = layer_manager.get_selected_layer()
 
@@ -418,9 +434,9 @@ class Operations:
         host = self.get_ui_value("host", "localhost")
         port = self.get_ui_value("port", 50051)
 
-        self.log(f"レイヤー構造を収集中...", 'INFO')
-        self.log(f"送信先: {host}:{port}", 'INFO')
-        self.log(f"保存先: {directory}", 'INFO')
+        self.log(f"レイヤー構造を収集中...", "INFO")
+        self.log(f"送信先: {host}:{port}", "INFO")
+        self.log(f"保存先: {directory}", "INFO")
 
         layer_manager = LayerManager()
         layers = layer_manager.collect_layers(selected_layer)
@@ -428,20 +444,22 @@ class Operations:
             self.log("レイヤーが見つかりません", "ERROR")
             return
 
-        self.log(f"収集完了: {len(layers)}個のレイヤー", 'INFO')
+        self.log(f"収集完了: {len(layers)}個のレイヤー", "INFO")
 
         # 画像レイヤーとマスクを収集
         image_nodes = layer_manager.collect_image_layers_and_masks(selected_layer)
         if not image_nodes:
             self.log("エクスポートする画像レイヤーがありません", "WARNING")
         else:
-            self.log(f"{len(image_nodes)}個の画像レイヤー/マスクをエクスポート中...", 'INFO')
+            self.log(
+                f"{len(image_nodes)}個の画像レイヤー/マスクをエクスポート中...", "INFO"
+            )
 
             # ディレクトリが存在しない場合は作成
             if not os.path.exists(directory):
                 try:
                     os.makedirs(directory, exist_ok=True)
-                    self.log(f"ディレクトリを作成: {directory}", 'INFO')
+                    self.log(f"ディレクトリを作成: {directory}", "INFO")
                 except Exception as e:
                     self.log(f"ディレクトリ作成失敗: {str(e)}", "ERROR")
                     return
@@ -456,6 +474,7 @@ class Operations:
             height = doc.height()
             color_depth = doc.colorDepth()
             color_model = doc.colorModel()
+            color_profile = doc.colorProfile()
 
             # 各レイヤーからpixelData()を同期的に取得し、非同期エクスポートタスクを生成
             export_tasks = []
@@ -471,13 +490,16 @@ class Operations:
                 bounds = node.bounds()
                 if bounds.isEmpty():
                     skip_count += 1
-                    self.log(f"  スキップ: {layer_name} (画像なし)", 'INFO')
+                    self.log(f"  スキップ: {layer_name} (画像なし)", "INFO")
                     continue
 
                 # pixelData()でピクセルデータを取得
                 pixel_data = node.pixelData(0, 0, width, height)
                 if not pixel_data:
-                    self.log(f"  エクスポート失敗: {layer_name} (ピクセルデータ取得失敗)", 'ERROR')
+                    self.log(
+                        f"  エクスポート失敗: {layer_name} (ピクセルデータ取得失敗)",
+                        "ERROR",
+                    )
                     continue
 
                 # QByteArrayをbytesに変換
@@ -485,15 +507,23 @@ class Operations:
 
                 # 非同期エクスポートタスクを生成
                 task = layer_manager.export_layer_to_path_async(
-                    layer_id, export_path, pixel_data_bytes,
-                    width, height, color_depth, color_model
+                    layer_id,
+                    export_path,
+                    pixel_data_bytes,
+                    width,
+                    height,
+                    color_depth,
+                    color_model,
+                    color_profile,
                 )
                 export_tasks.append(task)
                 layer_info.append((layer_id, layer_name))
 
             # 全タスクを並列実行
             if export_tasks:
-                self.log(f"{len(export_tasks)}個のレイヤーを並列エクスポート中...", 'INFO')
+                self.log(
+                    f"{len(export_tasks)}個のレイヤーを並列エクスポート中...", "INFO"
+                )
 
                 async def export_all():
                     return await asyncio.gather(*export_tasks)
@@ -506,20 +536,23 @@ class Operations:
 
                 for (layer_id, layer_name), result in zip(layer_info, results):
                     if result is True:
-                        self.log(f"  エクスポート成功: {layer_name}", 'INFO')
+                        self.log(f"  エクスポート成功: {layer_name}", "INFO")
                     else:
-                        self.log(f"  エクスポート失敗: {layer_name}", 'ERROR')
+                        self.log(f"  エクスポート失敗: {layer_name}", "ERROR")
 
-                self.log(f"エクスポート完了: 成功 {success_count}/{len(image_nodes)}個, スキップ {skip_count}個, 失敗 {fail_count}個", 'SUCCESS')
+                self.log(
+                    f"エクスポート完了: 成功 {success_count}/{len(image_nodes)}個, スキップ {skip_count}個, 失敗 {fail_count}個",
+                    "SUCCESS",
+                )
             else:
-                self.log(f"エクスポート対象なし (スキップ: {skip_count}個)", 'WARNING')
+                self.log(f"エクスポート対象なし (スキップ: {skip_count}個)", "WARNING")
 
         def handle_success(success: bool):
             # success=Trueの場合のみこのコールバックが呼ばれる
             self.log("レイヤー構造の送信に成功しました", "SUCCESS")
 
         timeout = self.get_timeout("push_structure")
-        self.log(f"タイムアウト: {timeout}秒", 'INFO')
+        self.log(f"タイムアウト: {timeout}秒", "INFO")
 
         self._run_async(
             self._push_structure_impl,
@@ -527,7 +560,7 @@ class Operations:
             layers,
             timeout,
             on_success=handle_success,
-            request_type="push_structure"
+            request_type="push_structure",
         )
 
     def action_load_images(self):
@@ -540,9 +573,9 @@ class Operations:
         host = self.get_ui_value("host", "localhost")
         port = self.get_ui_value("port", 50051)
 
-        self.log(f"Blenderから画像を読み込み中...", 'INFO')
-        self.log(f"接続先: {host}:{port}", 'INFO')
-        self.log(f"読み込み元: {directory}", 'INFO')
+        self.log(f"Blenderから画像を読み込み中...", "INFO")
+        self.log(f"接続先: {host}:{port}", "INFO")
+        self.log(f"読み込み元: {directory}", "INFO")
 
         # TODO: _save_and_load_images_implの実装後に同様の処理を追加
         self.log("この機能は現在実装中です", "WARNING")
@@ -567,7 +600,9 @@ class Operations:
         response = await client.ping(PingRequest(), timeout=timeout)
         return response.timestamp
 
-    async def _push_structure_impl(self, directory: str, layers: list[LayerNode], timeout: float) -> bool:
+    async def _push_structure_impl(
+        self, directory: str, layers: list[LayerNode], timeout: float
+    ) -> bool:
         """レイヤー構造送信実装（タイムアウト対応版）
 
         Args:
@@ -578,7 +613,9 @@ class Operations:
         Returns:
             成功フラグ
         """
-        self.log("Blenderに送信中...", 'INFO')
+        self.log("Blenderに送信中...", "INFO")
         client = self._get_client()
-        response = await client.push_structure(PushStructureRequest(structure=layers, directory=directory), timeout=timeout)
+        response = await client.push_structure(
+            PushStructureRequest(structure=layers, directory=directory), timeout=timeout
+        )
         return response.success

@@ -5,13 +5,7 @@ from grpclib.client import Channel
 import sys
 from pathlib import Path
 
-# 生成されたスタブを追加
-api_path = Path(__file__).parent.parent.parent / "API" / "gen" / "python"
-sys.path.insert(0, str(api_path))
-
-from layer_transfer import (
-    BlenderStub
-)
+from .gen.layer_transfer import BlenderStub
 
 
 class BlenderRPCClient(BlenderStub):
@@ -50,7 +44,7 @@ class BlenderRPCClient(BlenderStub):
                 response_type,
                 timeout=timeout,
                 deadline=deadline,
-                metadata=metadata
+                metadata=metadata,
             )
         finally:
             channel.close()

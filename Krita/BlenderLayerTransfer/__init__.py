@@ -1,4 +1,13 @@
+import sys
 import os
+from pathlib import Path
+
+# .venv内のパッケージをパスに追加
+venv_site_packages = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
+print(venv_site_packages)
+if venv_site_packages.exists() and str(venv_site_packages) not in sys.path:
+    sys.path.insert(0, str(venv_site_packages))
+
 from typing import Optional
 from .ui import BLTDocker
 from .context import ctx

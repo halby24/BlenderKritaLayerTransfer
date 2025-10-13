@@ -13,26 +13,14 @@ import asyncio
 import logging
 from typing import Optional, Callable
 import threading
-
-# APIディレクトリのパスを追加
-api_dir = Path(__file__).parent.parent / "API" / "gen" / "python"
-sys.path.insert(0, str(api_dir))
-
-try:
-    import grpclib.server
-    from layer_transfer import BlenderBase
-except ImportError as e:
-    print(f"エラー: betterproto生成ファイルまたはgrpclibが見つかりません: {e}")
-    print("API/generate_stubs.py を実行してスタブを生成し、grpclibをインストールしてください")
-    sys.exit(1)
+from .gen.layer_transfer import BlenderBase
+import grpclib.server
 
 # ログ設定
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
-
 
 # グローバル変数でサーバー状態を管理
 _server_thread: Optional[threading.Thread] = None
@@ -41,7 +29,9 @@ _grpc_server: Optional[grpclib.server.Server] = None
 _shutdown_event: Optional[asyncio.Event] = None
 
 
-def _run_server_thread(service_impl: BlenderBase, host: str, port: int, ready_event: threading.Event) -> None:
+def _run_server_thread(
+    service_impl: BlenderBase, host: str, port: int, ready_event: threading.Event
+) -> None:
     """サーバー実行スレッド内部実装"""
     global _server_loop, _grpc_server, _shutdown_event
 
@@ -86,9 +76,9 @@ def _run_server_thread(service_impl: BlenderBase, host: str, port: int, ready_ev
 
 def start_server(
     service_impl: BlenderBase,
-    host: str = 'localhost',
+    host: str = "localhost",
     port: int = 50051,
-    on_exit: Optional[Callable[[], None]] = None
+    on_exit: Optional[Callable[[], None]] = None,
 ) -> bool:
     """サーバーを起動
 
@@ -114,7 +104,7 @@ def start_server(
     _server_thread = threading.Thread(
         target=_run_server_thread,
         args=(service_impl, host, port, ready_event),
-        daemon=True
+        daemon=True,
     )
     _server_thread.start()
 

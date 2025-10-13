@@ -1,10 +1,9 @@
 from dataclasses import dataclass
 from pathlib import Path
-import asyncio
 import bpy
 from bpy.types import Context, Image
 
-from layer_transfer import LayerNode, LayerType, BlendMode
+from .gen.layer_transfer import LayerNode, LayerType, BlendMode
 from .ucupaint_api import UcupaintApi
 
 # タイムアウト設定（秒）
@@ -14,6 +13,7 @@ TIMEOUT_UCUPAINT_API = 30.0  # Ucupaint API呼び出しタイムアウト
 
 class LayerSyncError(Exception):
     """レイヤー同期処理固有のエラー"""
+
     pass
 
 
@@ -29,9 +29,12 @@ def _check_ucupaint_enabled() -> bool:
     try:
         # Ucupaintアドオンのインポートを試行
         from bl_ext.blender_org.ucupaint import common
+
         return True
     except ImportError:
-        raise LayerSyncError("Ucupaintアドオンが有効化されていません。アドオンを有効化してください。")
+        raise LayerSyncError(
+            "Ucupaintアドオンが有効化されていません。アドオンを有効化してください。"
+        )
 
 
 @dataclass
@@ -79,7 +82,9 @@ def flatten_layers(layers: list[LayerNode]) -> list[Layer]:
     # デバッグ出力
     for layer in result:
         indent = "  " * layer.depth
-        print(f"{indent}{layer.name} (depth={layer.depth}, type={layer.layer_type.name})")
+        print(
+            f"{indent}{layer.name} (depth={layer.depth}, type={layer.layer_type.name})"
+        )
 
     return result
 
@@ -140,8 +145,10 @@ def _validate_image_path(filepath: str, base_directory: str) -> bool:
             return False
 
         # PNG/EXRフォーマットのみ許可
-        if resolved.suffix.lower() not in ['.png', '.exr']:
-            print(f"❌ サポート外のフォーマット: {resolved.suffix} (.png/.exrのみサポート)")
+        if resolved.suffix.lower() not in [".png", ".exr"]:
+            print(
+                f"❌ サポート外のフォーマット: {resolved.suffix} (.png/.exrのみサポート)"
+            )
             return False
 
         return True
@@ -202,11 +209,7 @@ def _load_or_create_image(filepath: str, layer_name: str, base_directory: str) -
     # 透明画像生成（1024x1024 RGBA）
     try:
         image = bpy.data.images.new(
-            name=layer_name,
-            width=1024,
-            height=1024,
-            alpha=True,
-            float_buffer=False
+            name=layer_name, width=1024, height=1024, alpha=True, float_buffer=False
         )
         print(f"🆕 透明画像生成: '{layer_name}' (1024x1024 RGBA)")
         return image
@@ -245,7 +248,9 @@ def _map_blend_mode(painter_blend_mode: BlendMode) -> str:
 
     # サポート外のブレンドモード使用時は警告ログを出力
     if painter_blend_mode not in blend_mode_map:
-        print(f"⚠️ サポート外のブレンドモード: {painter_blend_mode.name} → MIX にフォールバック")
+        print(
+            f"⚠️ サポート外のブレンドモード: {painter_blend_mode.name} → MIX にフォールバック"
+        )
 
     return ucupaint_mode
 
@@ -258,10 +263,7 @@ def _create_group_layer(ucupaint_api: UcupaintApi, layer_name: str):
 
 
 def _create_paint_layer(
-    ucupaint_api: UcupaintApi,
-    context: Context,
-    layer: Layer,
-    directory: str
+    ucupaint_api: UcupaintApi, context: Context, layer: Layer, directory: str
 ) -> int:
     """Paint Layerを作成（画像読み込み・プロパティ設定を含む）
 

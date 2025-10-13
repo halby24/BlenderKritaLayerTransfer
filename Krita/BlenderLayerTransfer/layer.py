@@ -11,7 +11,8 @@ import numpy as np
 import OpenEXR
 import Imath
 
-from layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
+from .gen.layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
+
 
 class LayerManager:
     """Kritaのレイヤー操作を管理するクラス"""
@@ -22,6 +23,14 @@ class LayerManager:
     def _log(self, message: str):
         """ログメッセージを出力"""
         print(message)
+
+    def _srgb_to_linear(self, channel: np.ndarray) -> np.ndarray:
+        """sRGBからリニアに変換"""
+        return np.where(
+            channel <= 0.04045,
+            channel / 12.92,
+            np.power((channel + 0.055) / 1.055, 2.4)
+        )
 
     def get_active_document(self):
         """アクティブなドキュメントを取得"""
@@ -61,7 +70,7 @@ class LayerManager:
                 opacity=child.opacity() / 255.0,  # 0.0-1.0の範囲に正規化
                 blend_mode=self._map_blend_mode(child.blendingMode()),
                 children=child_layers,
-                mask=self._get_layer_mask(child)
+                mask=self._get_layer_mask(child),
             )
             layer_nodes.append(layer_node)
             self._log(
@@ -110,7 +119,7 @@ class LayerManager:
             "selectionmask",
             "transparencymask",
             "transformmask",
-            "colorizemask"
+            "colorizemask",
         }
         return layer.type().lower() in mask_types
 
@@ -209,8 +218,11 @@ class LayerManager:
         height = doc.height()
         color_depth = doc.colorDepth()
         color_model = doc.colorModel()
+        color_profile = doc.colorProfile()
 
-        self._log(f"Getting pixel data: {width}x{height}, depth={color_depth}, model={color_model}")
+        self._log(
+            f"Getting pixel data: {width}x{height}, depth={color_depth}, model={color_model}, profile={color_profile}"
+        )
 
         # pixelData()でピクセルデータを取得
         pixel_data = layer.pixelData(0, 0, width, height)
@@ -223,10 +235,18 @@ class LayerManager:
 
         # 非同期エクスポート処理を同期実行
         try:
-            result = asyncio.run(self.export_layer_to_path_async(
-                layer_id, export_path, pixel_data_bytes,
-                width, height, color_depth, color_model
-            ))
+            result = asyncio.run(
+                self.export_layer_to_path_async(
+                    layer_id,
+                    export_path,
+                    pixel_data_bytes,
+                    width,
+                    height,
+                    color_depth,
+                    color_model,
+                    color_profile,
+                )
+            )
             return result
         except Exception as e:
             self._log(f"ERROR: Failed to export layer to path for {layer_id}: {e}")
@@ -259,12 +279,13 @@ class LayerManager:
             return False
 
         target_color_depth = doc.colorDepth()
+        color_profile = doc.colorProfile()
 
         # 非同期読み込み処理を同期実行
         try:
-            pixel_data_bytes = asyncio.run(self.load_exr_to_qbytearray_async(
-                image_path, target_color_depth
-            ))
+            pixel_data_bytes = asyncio.run(
+                self.load_exr_to_qbytearray_async(image_path, target_color_depth, color_profile)
+            )
 
             if not pixel_data_bytes:
                 self._log(f"ERROR: Failed to load OpenEXR file: {image_path}")
@@ -276,7 +297,7 @@ class LayerManager:
             # OpenEXRファイルからサイズ情報を取得
             exr_file = OpenEXR.InputFile(image_path)
             header = exr_file.header()
-            dw = header['dataWindow']
+            dw = header["dataWindow"]
             width = dw.max.x - dw.min.x + 1
             height = dw.max.y - dw.min.y + 1
 
@@ -285,7 +306,9 @@ class LayerManager:
             # setPixelData()でレイヤーに適用
             layer.setPixelData(pixel_data, 0, 0, width, height)
 
-            self._log(f"Set pixel data to layer {layer_id} at (0,0) with size {width}x{height}")
+            self._log(
+                f"Set pixel data to layer {layer_id} at (0,0) with size {width}x{height}"
+            )
 
             # ビューポート表示を更新
             doc.refreshProjection()
@@ -312,7 +335,8 @@ class LayerManager:
         width: int,
         height: int,
         color_depth: str,
-        color_model: str
+        color_model: str,
+        color_profile: str,
     ) -> Optional[bool]:
         """ピクセルデータからOpenEXRファイルに非同期エクスポート（Krita API非依存）
 
@@ -324,6 +348,7 @@ class LayerManager:
             height: 画像の高さ
             color_depth: ドキュメントのビット深度
             color_model: カラーモデル
+            color_profile: カラープロファイル
 
         Returns:
             True: 成功, False: 失敗, None: スキップ
@@ -332,25 +357,28 @@ class LayerManager:
             # ビット深度に応じてNumPy dtypeを決定
             if color_depth == "U8":
                 dtype = np.uint8
-                pixel_type = Imath.PixelType(Imath.PixelType.UINT)
+                pixel_type = Imath.PixelType(Imath.PixelType.HALF)
             elif color_depth == "U16":
                 dtype = np.uint16
-                pixel_type = Imath.PixelType(Imath.PixelType.UINT)
-            else:  # F16, F32
+                pixel_type = Imath.PixelType(Imath.PixelType.HALF)
+            elif color_depth == "F32":
                 dtype = np.float32
                 pixel_type = Imath.PixelType(Imath.PixelType.FLOAT)
+            else:  # F16
+                dtype = np.float32
+                pixel_type = Imath.PixelType(Imath.PixelType.HALF)
 
             # QByteArrayからNumPy配列に変換
             pixel_array = np.frombuffer(pixel_data_bytes, dtype=dtype)
 
             # (height, width, channels)形状にリシェイプ
-            channels = 4  # RGBA
+            channels = 4  # BGRA
             pixel_array = pixel_array.reshape((height, width, channels))
 
-            # RGBAチャンネルを分離
-            r = pixel_array[:, :, 0].astype(np.float32)
+            # BGRAチャンネルを分離してRGBAに変換
+            b = pixel_array[:, :, 0].astype(np.float32)
             g = pixel_array[:, :, 1].astype(np.float32)
-            b = pixel_array[:, :, 2].astype(np.float32)
+            r = pixel_array[:, :, 2].astype(np.float32)
             a = pixel_array[:, :, 3].astype(np.float32)
 
             # uint8/uint16の場合は0-1範囲に正規化
@@ -365,19 +393,33 @@ class LayerManager:
                 b /= 65535.0
                 a /= 65535.0
 
+            # sRGBからリニアに変換
+            if "srgb" in color_profile.lower():
+                r = self._srgb_to_linear(r)
+                g = self._srgb_to_linear(g)
+                b = self._srgb_to_linear(b)
+
+            # EXRピクセルタイプに応じて変換
+            if pixel_type.v == Imath.PixelType.HALF:
+                r = r.astype(np.float16)
+                g = g.astype(np.float16)
+                b = b.astype(np.float16)
+                a = a.astype(np.float16)
+
             # OpenEXRヘッダーを構築
             header = OpenEXR.Header(width, height)
-            header['compression'] = Imath.Compression(Imath.Compression.NO_COMPRESSION)
-            header['channels'] = {
-                'R': Imath.Channel(pixel_type),
-                'G': Imath.Channel(pixel_type),
-                'B': Imath.Channel(pixel_type),
-                'A': Imath.Channel(pixel_type)
+            header["compression"] = Imath.Compression(Imath.Compression.NO_COMPRESSION)
+            header["channels"] = {
+                "R": Imath.Channel(pixel_type),
+                "G": Imath.Channel(pixel_type),
+                "B": Imath.Channel(pixel_type),
+                "A": Imath.Channel(pixel_type),
             }
 
             # 色空間情報をメタデータに保存
-            header['colorModel'] = color_model
-            header['colorDepth'] = color_depth
+            header["colorModel"] = color_model
+            header["colorDepth"] = color_depth
+            header["colorSpace"] = "Linear sRGB" if "srgb" in color_profile.lower() else color_profile
 
             # ディレクトリが存在しない場合は作成
             export_dir = os.path.dirname(export_path)
@@ -392,16 +434,15 @@ class LayerManager:
 
             # OpenEXRファイルに書き込み
             exr_file = OpenEXR.OutputFile(export_path, header)
-            exr_file.writePixels({
-                'R': r.tobytes(),
-                'G': g.tobytes(),
-                'B': b.tobytes(),
-                'A': a.tobytes()
-            })
+            exr_file.writePixels(
+                {"R": r.tobytes(), "G": g.tobytes(), "B": b.tobytes(), "A": a.tobytes()}
+            )
             exr_file.close()
 
             file_size = os.path.getsize(export_path)
-            self._log(f"Successfully exported layer {layer_id} to {export_path}, size: {file_size} bytes")
+            self._log(
+                f"Successfully exported layer {layer_id} to {export_path}, size: {file_size} bytes"
+            )
 
             return True
 
@@ -409,16 +450,23 @@ class LayerManager:
             self._log(f"ERROR: Failed to export layer {layer_id} to OpenEXR: {e}")
             return False
 
+    def _linear_to_srgb(self, channel: np.ndarray) -> np.ndarray:
+        """リニアからsRGBに変換"""
+        return np.where(
+            channel <= 0.0031308,
+            channel * 12.92,
+            1.055 * np.power(channel, 1.0 / 2.4) - 0.055
+        )
+
     async def load_exr_to_qbytearray_async(
-        self,
-        file_path: str,
-        target_color_depth: str
+        self, file_path: str, target_color_depth: str, color_profile: str
     ) -> Optional[bytes]:
         """OpenEXRファイルを読み込んでQByteArray互換形式に変換（Krita API非依存）
 
         Args:
             file_path: OpenEXRファイルパス
             target_color_depth: ターゲットドキュメントのビット深度
+            color_profile: カラープロファイル
 
         Returns:
             bytes: QByteArray互換形式のバイト列、失敗時はNone
@@ -429,20 +477,34 @@ class LayerManager:
             header = exr_file.header()
 
             # 画像サイズを取得
-            dw = header['dataWindow']
+            dw = header["dataWindow"]
             width = dw.max.x - dw.min.x + 1
             height = dw.max.y - dw.min.y + 1
 
             # チャンネル情報を取得
-            channels = header['channels']
+            channels = header["channels"]
             pixel_type = Imath.PixelType(Imath.PixelType.FLOAT)
 
             # RGBAチャンネルを読み込み
-            channel_data = exr_file.channels(['R', 'G', 'B', 'A'], pixel_type)
-            r = np.frombuffer(channel_data[0], dtype=np.float32).reshape((height, width))
-            g = np.frombuffer(channel_data[1], dtype=np.float32).reshape((height, width))
-            b = np.frombuffer(channel_data[2], dtype=np.float32).reshape((height, width))
-            a = np.frombuffer(channel_data[3], dtype=np.float32).reshape((height, width))
+            channel_data = exr_file.channels(["R", "G", "B", "A"], pixel_type)
+            r = np.frombuffer(channel_data[0], dtype=np.float32).reshape(
+                (height, width)
+            )
+            g = np.frombuffer(channel_data[1], dtype=np.float32).reshape(
+                (height, width)
+            )
+            b = np.frombuffer(channel_data[2], dtype=np.float32).reshape(
+                (height, width)
+            )
+            a = np.frombuffer(channel_data[3], dtype=np.float32).reshape(
+                (height, width)
+            )
+
+            # リニアからsRGBに変換
+            if "srgb" in color_profile.lower():
+                r = self._linear_to_srgb(r)
+                g = self._linear_to_srgb(g)
+                b = self._linear_to_srgb(b)
 
             # ターゲットビット深度に応じて変換
             if target_color_depth == "U8":
@@ -458,11 +520,11 @@ class LayerManager:
             else:  # F16, F32
                 pass  # すでにfloat32形式
 
-            # RGBAチャンネルをインターリーブ
-            rgba = np.stack([r, g, b, a], axis=-1)
+            # BGRAチャンネルをインターリーブ（Krita形式）
+            bgra = np.stack([b, g, r, a], axis=-1)
 
             # bytesに変換
-            return rgba.tobytes()
+            return bgra.tobytes()
 
         except Exception as e:
             self._log(f"ERROR: Failed to load OpenEXR file {file_path}: {e}")

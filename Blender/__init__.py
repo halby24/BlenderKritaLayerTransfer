@@ -11,15 +11,18 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
-
-import bpy
-from bpy.types import Context
 import sys
 import os
+from pathlib import Path
 
+# .venv内のパッケージをパスに追加
+venv_site_packages = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
+print(venv_site_packages)
+if venv_site_packages.exists() and str(venv_site_packages) not in sys.path:
+    sys.path.insert(0, str(venv_site_packages))
+
+import bpy
 from .ui_panels import ui_classes
-# from .operator.layer import layer_operation_classes
-# from .operator.ucupaint import ucupaint_operation_classes
 from .properties import property_classes, AddonProperties
 from .operators import operator_classes
 bl_info = {

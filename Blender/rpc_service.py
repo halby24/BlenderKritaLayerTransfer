@@ -10,16 +10,12 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-# APIディレクトリのパスを追加
-api_dir = Path(__file__).parent.parent / "API" / "gen" / "python"
-sys.path.insert(0, str(api_dir))
-
 # layer_syncモジュールとerror_handlerをインポート
 from . import layer_sync
 from .error_handler import handle_grpc_errors
 
 try:
-    from layer_transfer import (
+    from .gen.layer_transfer import (
         BlenderBase,
         PingRequest,
         PingResponse,
@@ -51,7 +47,9 @@ class BlenderService(BlenderBase):
         )
 
     @handle_grpc_errors
-    async def push_structure(self, push_structure_request: PushStructureRequest) -> PushStructureResponse:
+    async def push_structure(
+        self, push_structure_request: PushStructureRequest
+    ) -> PushStructureResponse:
         """レイヤー構造を受信してucupaintに同期"""
         import asyncio
         from .main_thread_dispatcher import MainThreadDispatcher
@@ -68,6 +66,7 @@ class BlenderService(BlenderBase):
         # メインスレッドでレイヤー作成処理を実行
         def create_layers_task():
             import bpy
+
             context = bpy.context
             layer_sync.create_layers(context, flattened_layers, directory)
 
@@ -75,8 +74,7 @@ class BlenderService(BlenderBase):
         dispatcher = MainThreadDispatcher(create_layers_task)
         try:
             await asyncio.wait_for(
-                dispatcher.run(),
-                timeout=layer_sync.TIMEOUT_UCUPAINT_API
+                dispatcher.run(), timeout=layer_sync.TIMEOUT_UCUPAINT_API
             )
         except asyncio.TimeoutError:
             raise asyncio.TimeoutError(
@@ -89,7 +87,9 @@ class BlenderService(BlenderBase):
         return PushStructureResponse(success=True)
 
     @handle_grpc_errors
-    async def save_all_images(self, save_all_images_request: SaveAllImagesRequest) -> SaveAllImagesResponse:
+    async def save_all_images(
+        self, save_all_images_request: SaveAllImagesRequest
+    ) -> SaveAllImagesResponse:
         """すべての画像を保存"""
         logger.info("すべての画像を保存")
 
