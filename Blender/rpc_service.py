@@ -140,8 +140,24 @@ class BlenderService(BlenderBase):
         self, save_all_images_request: SaveAllImagesRequest
     ) -> SaveAllImagesResponse:
         """すべての画像を保存"""
-        logger.info("すべての画像を保存")
+        import asyncio
+        from .main_thread_dispatcher import MainThreadDispatcher
 
-        # TODO: 実際の画像保存処理を実装
+        # メインスレッドで画像保存処理を実行
+        def save_images_task():
+            import bpy
+            bpy.ops.image.save_all_modified()
 
+        # ディスパッチャーを作成してタスク実行（タイムアウト適用）
+        dispatcher = MainThreadDispatcher(save_images_task)
+        try:
+            await asyncio.wait_for(
+                dispatcher.run(), timeout=layer_sync.TIMEOUT_FILE_IO
+            )
+        except asyncio.TimeoutError:
+            raise asyncio.TimeoutError(
+                f"画像保存処理がタイムアウトしました（制限: {layer_sync.TIMEOUT_FILE_IO}秒）"
+            )
+
+        logger.info("画像保存完了")
         return SaveAllImagesResponse(success=True)
