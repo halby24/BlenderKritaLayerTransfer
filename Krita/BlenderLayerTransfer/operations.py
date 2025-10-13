@@ -24,6 +24,7 @@ class Operations:
     DEFAULT_TIMEOUTS: Dict[str, float] = {
         "ping": 3.0,
         "push_structure": 10.0,
+        "save_all_images": 10.0,
     }
 
     def __init__(self):
@@ -31,6 +32,7 @@ class Operations:
         self.ui_values: Dict[str, Any] = {}
         self.ui_setters: Dict[str, Callable[[Any], None]] = {}
         self.log: Callable[[str, str], None] = self._default_log
+        self.layer_manager = LayerManager()
 
     def load_directory_from_metadata(self):
         """メタデータから保存ディレクトリを読み込む"""
@@ -141,6 +143,70 @@ class Operations:
             return True
         except Exception as e:
             self.log(f"メタデータ保存失敗: {str(e)}", "ERROR")
+            return False
+
+    def _get_metadata_last_export(self, doc: Document) -> Dict[str, float]:
+        """ドキュメントメタデータからblt_last_exportを読み込む"""
+        try:
+            annotation = doc.annotation("blt_last_export")
+            if annotation:
+                import json
+
+                raw_data = annotation.data()
+                if isinstance(raw_data, bytes):
+                    json_str = raw_data.decode("utf-8")
+                else:
+                    json_str = str(raw_data)
+                data = json.loads(json_str)
+                return data
+        except Exception:
+            pass
+        return {}
+
+    def _set_metadata_last_export(self, doc: Document, last_export: Dict[str, float]) -> bool:
+        """ドキュメントメタデータにblt_last_exportを保存"""
+        try:
+            import json
+            from PyQt5.QtCore import QByteArray
+
+            json_str = json.dumps(last_export)
+            doc.setAnnotation(
+                "blt_last_export",
+                "Blender Layer Transfer Last Export Times",
+                QByteArray(json_str.encode()),
+            )
+            return True
+        except Exception as e:
+            self.log(f"エクスポート時刻メタデータ保存失敗: {str(e)}", "ERROR")
+            return False
+
+    def _set_metadata_last_import(self, doc: Document, layer_id: str, import_time: float) -> bool:
+        """ドキュメントメタデータにblt_last_import[layer_id]を保存"""
+        try:
+            import json
+            from PyQt5.QtCore import QByteArray
+
+            annotation = doc.annotation("blt_last_import")
+            if annotation:
+                raw_data = annotation.data()
+                if isinstance(raw_data, bytes):
+                    json_str = raw_data.decode("utf-8")
+                else:
+                    json_str = str(raw_data)
+                last_import = json.loads(json_str)
+            else:
+                last_import = {}
+
+            last_import[layer_id] = import_time
+            json_str = json.dumps(last_import)
+            doc.setAnnotation(
+                "blt_last_import",
+                "Blender Layer Transfer Last Import Times",
+                QByteArray(json_str.encode()),
+            )
+            return True
+        except Exception as e:
+            self.log(f"読み込み時刻メタデータ保存失敗: {str(e)}", "ERROR")
             return False
 
     def _save_directory_to_metadata(self, directory: str):
@@ -414,9 +480,7 @@ class Operations:
             return
 
         # 選択中のレイヤーを取得
-        from .layer import LayerManager
-
-        layer_manager = LayerManager()
+        layer_manager = self.layer_manager
         selected_layer = layer_manager.get_selected_layer()
 
         if not selected_layer:
@@ -438,7 +502,7 @@ class Operations:
         self.log(f"送信先: {host}:{port}", "INFO")
         self.log(f"保存先: {directory}", "INFO")
 
-        layer_manager = LayerManager()
+        layer_manager = self.layer_manager
         layers = layer_manager.collect_layers(selected_layer)
         if not layers:
             self.log("レイヤーが見つかりません", "ERROR")
@@ -563,22 +627,210 @@ class Operations:
             request_type="push_structure",
         )
 
+    def _collect_exr_files(self, directory: str) -> List[Tuple[str, str, float]]:
+        """指定ディレクトリ内のOpenEXRファイルを収集
+
+        Args:
+            directory: 収集対象ディレクトリ
+
+        Returns:
+            (layer_id, file_path, file_mtime)のタプルリスト
+        """
+        import os
+
+        results = []
+        try:
+            if not os.path.isdir(directory):
+                return results
+
+            for filename in os.listdir(directory):
+                if not filename.lower().endswith(".exr"):
+                    continue
+
+                file_path = os.path.join(directory, filename)
+                if not os.path.isfile(file_path):
+                    continue
+
+                layer_id = os.path.splitext(filename)[0]
+                file_mtime = os.path.getmtime(file_path)
+                results.append((layer_id, file_path, file_mtime))
+
+        except Exception as e:
+            self.log(f"ファイル収集エラー: {str(e)}", "ERROR")
+
+        return results
+
+    def _determine_update_status(
+        self, layer_id: str, file_mtime: float, last_export: Dict[str, float]
+    ) -> bool:
+        """ファイル更新時刻とメタデータを比較して更新要否を判定
+
+        Args:
+            layer_id: レイヤーID
+            file_mtime: ファイル更新時刻
+            last_export: 最終エクスポート時刻の辞書
+
+        Returns:
+            True: 更新あり（読み込み必要）、False: スキップ（変更なし）
+        """
+        if layer_id not in last_export:
+            return True
+
+        export_time = last_export[layer_id]
+        if file_mtime > export_time:
+            return True
+
+        return False
+
+    async def _save_and_load_images_impl(
+        self, directory: str, host: str, port: int, timeout: float
+    ):
+        """SaveAllImages RPCを呼び出して画像を保存・読み込み
+
+        Args:
+            directory: 画像ディレクトリ
+            host: Blenderホスト
+            port: Blenderポート
+            timeout: タイムアウト値
+        """
+        from grpclib.exceptions import StreamTerminatedError, GRPCError
+        from grpclib.const import Status
+        import asyncio
+        import time
+
+        app = Krita.instance()
+        if not app:
+            self.log("Kritaインスタンスが取得できません", "ERROR")
+            return
+
+        doc = app.activeDocument()
+        if not doc:
+            self.log("アクティブなドキュメントがありません", "ERROR")
+            return
+
+        # メタデータから最終エクスポート時刻を読み込み
+        last_export = self._get_metadata_last_export(doc)
+
+        # SaveAllImages RPCを呼び出し
+        try:
+            client = self._get_client()
+            from .gen.layer_transfer import SaveAllImagesRequest
+
+            request = SaveAllImagesRequest()
+            response = await asyncio.wait_for(
+                client.save_all_images(request), timeout=timeout
+            )
+
+            if not response.success:
+                self.log(
+                    f"画像読み込み失敗: Blender側でエラーが発生しました", "ERROR"
+                )
+                return
+
+        except StreamTerminatedError:
+            self.log(
+                f"画像読み込み失敗: Blenderサーバーに接続できません ({host}:{port})",
+                "ERROR",
+            )
+            return
+        except asyncio.TimeoutError:
+            self.log(
+                f"画像読み込み失敗: 処理がタイムアウトしました（{timeout}秒超過）", "ERROR"
+            )
+            return
+        except GRPCError as e:
+            if e.status == Status.FAILED_PRECONDITION:
+                self.log("画像読み込み失敗: Ucupaintアドオンが有効化されていません", "ERROR")
+            elif e.status == Status.NOT_FOUND:
+                self.log(
+                    f"画像読み込み失敗: ディレクトリが見つかりません ({directory})", "ERROR"
+                )
+            elif e.status == Status.INTERNAL:
+                self.log(
+                    f"画像読み込み失敗: Blender内部エラー ({e.message})", "ERROR"
+                )
+            else:
+                self.log(f"画像読み込み失敗: gRPCエラー ({e.status})", "ERROR")
+            return
+        except Exception as e:
+            self.log(f"画像読み込み失敗: {str(e)}", "ERROR")
+            return
+
+        # ファイル収集と差分判定
+        exr_files = self._collect_exr_files(directory)
+        if not exr_files:
+            self.log("読み込み可能なファイルが見つかりませんでした", "WARNING")
+            return
+
+        # レイヤー読み込み処理
+        success_count = 0
+        skip_count = 0
+        fail_count = 0
+
+        for layer_id, file_path, file_mtime in exr_files:
+            # 差分判定
+            needs_update = self._determine_update_status(
+                layer_id, file_mtime, last_export
+            )
+
+            if not needs_update:
+                # スキップ（変更なし）
+                layer = self.layer_manager.get_layer_by_id(layer_id)
+                layer_name = layer.name() if layer else layer_id
+                self.log(f"  スキップ: {layer_name} (変更なし)", "INFO")
+                skip_count += 1
+                continue
+
+            # レイヤー存在確認
+            layer = self.layer_manager.get_layer_by_id(layer_id)
+            if not layer:
+                self.log(f"  スキップ: {layer_id} (レイヤーなし)", "INFO")
+                skip_count += 1
+                continue
+
+            # レイヤー読み込み
+            try:
+                self.layer_manager.import_layer_from_path(layer_id, file_path)
+                self.log(f"  読み込み成功: {layer.name()}", "INFO")
+                success_count += 1
+
+                # 読み込み時刻を記録
+                import_time = time.time()
+                self._set_metadata_last_import(doc, layer_id, import_time)
+
+            except Exception as e:
+                self.log(f"  読み込み失敗: {layer.name()} - {str(e)}", "ERROR")
+                fail_count += 1
+
+        # サマリーログ出力
+        self.log(
+            f"画像読み込み完了: 成功 {success_count}個, スキップ {skip_count}個, 失敗 {fail_count}個",
+            "INFO",
+        )
+
     def action_load_images(self):
         """画像読み込みアクション"""
-        directory = self.get_ui_value("directory", "")  # directoryを使用
+        directory = self.get_ui_value("directory", "")
         if not directory:
             self.log("保存先ディレクトリが指定されていません", "ERROR")
             return
 
         host = self.get_ui_value("host", "localhost")
         port = self.get_ui_value("port", 50051)
+        timeout = self.get_timeout("save_all_images")
 
         self.log(f"Blenderから画像を読み込み中...", "INFO")
         self.log(f"接続先: {host}:{port}", "INFO")
         self.log(f"読み込み元: {directory}", "INFO")
 
-        # TODO: _save_and_load_images_implの実装後に同様の処理を追加
-        self.log("この機能は現在実装中です", "WARNING")
+        self._run_async(
+            self._save_and_load_images_impl,
+            directory,
+            host,
+            port,
+            timeout,
+            request_type="save_all_images",
+        )
 
     def _get_client(self) -> BlenderRPCClient:
         """RPCクライアントを取得"""
