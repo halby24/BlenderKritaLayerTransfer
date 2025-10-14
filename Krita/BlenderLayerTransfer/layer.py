@@ -4,7 +4,7 @@
 from krita import *
 from PyKrita.krita import *
 
-from typing import List, Optional
+from typing import List, Optional, Callable
 import os
 import asyncio
 import numpy as np
@@ -17,12 +17,18 @@ from .gen.layer_transfer import LayerNode, LayerType, BlendMode, LayerMask
 class LayerManager:
     """Kritaのレイヤー操作を管理するクラス"""
 
-    def __init__(self):
+    def __init__(self, logger: Optional[Callable[[str], None]] = None):
+        """LayerManagerのコンストラクタ
+
+        Args:
+            logger: ログ出力用のコールバック関数。Noneの場合はprintを使用
+        """
         self.krita_instance = Krita.instance()
+        self._logger: Callable[[str], None] = logger or print
 
     def _log(self, message: str):
         """ログメッセージを出力"""
-        print(message)
+        self._logger(message)
 
     def _srgb_to_linear(self, channel: np.ndarray) -> np.ndarray:
         """sRGBからリニアに変換"""
@@ -283,8 +289,8 @@ class LayerManager:
 
         # 非同期読み込み処理を同期実行
         try:
-            pixel_data_bytes = asyncio.run(
-                self.load_exr_to_qbytearray_async(image_path, target_color_depth, color_profile)
+            pixel_data_bytes = self.load_exr_to_qbytearray(
+                image_path, target_color_depth, color_profile
             )
 
             if not pixel_data_bytes:
@@ -458,7 +464,7 @@ class LayerManager:
             1.055 * np.power(channel, 1.0 / 2.4) - 0.055
         )
 
-    async def load_exr_to_qbytearray_async(
+    def load_exr_to_qbytearray(
         self, file_path: str, target_color_depth: str, color_profile: str
     ) -> Optional[bytes]:
         """OpenEXRファイルを読み込んでQByteArray互換形式に変換（Krita API非依存）

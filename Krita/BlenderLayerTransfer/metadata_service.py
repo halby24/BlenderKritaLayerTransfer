@@ -97,6 +97,18 @@ class DocumentMetadataService:
             self._logger(f"エクスポート時刻メタデータ保存失敗: {str(exc)}", "ERROR")
             return False
 
+    def get_last_import(self, doc: Document) -> Dict[str, float]:
+        """Return the last import timestamps dictionary from metadata."""
+        try:
+            annotation = doc.annotation("blt_last_import")
+            if not annotation:
+                return {}
+            raw_data = annotation.data()
+            json_str = raw_data.decode("utf-8") if isinstance(raw_data, bytes) else str(raw_data)
+            return json.loads(json_str)
+        except Exception:
+            return {}
+
     def set_last_import(self, doc: Document, layer_id: str, import_time: float) -> bool:
         """Update the last import timestamp for a single layer."""
         try:

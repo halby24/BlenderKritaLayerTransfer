@@ -33,19 +33,31 @@ class Operations:
         self.ui_setters: Dict[str, Callable[[Any], None]] = {}
         self._log: Callable[[str, str], None] = self._default_log
         self.metadata_service = DocumentMetadataService(self._log)
-        self.layer_manager = LayerManager()
+        self.layer_manager = LayerManager(lambda msg: self._log(msg, "INFO"))
+
+    def _get_active_document(self):
+        """アクティブなドキュメントを取得
+
+        Returns:
+            Document or None: アクティブなドキュメント
+        """
+        app = Krita.instance()
+        if not app:
+            self.log("Kritaインスタンスが取得できません", "WARNING")
+            return None
+
+        doc = app.activeDocument()
+        if not doc:
+            self.log("アクティブなドキュメントがありません", "WARNING")
+            return None
+
+        return doc
 
     def load_directory_from_metadata(self):
         """メタデータから保存ディレクトリを読み込む"""
         try:
-            app = Krita.instance()
-            if not app:
-                self.log("Kritaインスタンスが取得できません", "WARNING")
-                return
-
-            doc = app.activeDocument()
+            doc = self._get_active_document()
             if not doc:
-                self.log("アクティブなドキュメントがありません", "WARNING")
                 return
 
             # メタデータから保存ディレクトリを取得
@@ -73,13 +85,11 @@ class Operations:
     def _save_directory_to_metadata(self, directory: str):
         """現在のディレクトリをメタデータに保存"""
         try:
-            app = Krita.instance()
-            if app:
-                doc = app.activeDocument()
-                if doc:
-                    success = self.metadata_service.set_save_directory(doc, directory)
-                    if success:
-                        self.log(f"ディレクトリをメタデータに保存: {directory}", "INFO")
+            doc = self._get_active_document()
+            if doc:
+                success = self.metadata_service.set_save_directory(doc, directory)
+                if success:
+                    self.log(f"ディレクトリをメタデータに保存: {directory}", "INFO")
         except Exception as e:
             self.log(f"メタデータ保存処理失敗: {str(e)}", "ERROR")
 
@@ -136,36 +146,28 @@ class Operations:
     def _save_timeouts_to_metadata(self):
         """現在のタイムアウト値をメタデータに保存"""
         try:
-            app = Krita.instance()
-            if app:
-                doc = app.activeDocument()
-                if doc:
-                    # 全てのタイムアウト値を収集
-                    timeouts = {}
-                    for request_type in self.DEFAULT_TIMEOUTS.keys():
-                        timeout_key = f"timeout_{request_type}"
-                        timeout_value = self.get_ui_value(timeout_key)
-                        if timeout_value is not None:
-                            timeouts[request_type] = float(timeout_value)
+            doc = self._get_active_document()
+            if doc:
+                # 全てのタイムアウト値を収集
+                timeouts = {}
+                for request_type in self.DEFAULT_TIMEOUTS.keys():
+                    timeout_key = f"timeout_{request_type}"
+                    timeout_value = self.get_ui_value(timeout_key)
+                    if timeout_value is not None:
+                        timeouts[request_type] = float(timeout_value)
 
-                    if timeouts:
-                        success = self.metadata_service.set_timeouts(doc, timeouts)
-                        if success:
-                            self.log(f"タイムアウト設定をメタデータに保存", "INFO")
+                if timeouts:
+                    success = self.metadata_service.set_timeouts(doc, timeouts)
+                    if success:
+                        self.log(f"タイムアウト設定をメタデータに保存", "INFO")
         except Exception as e:
             self.log(f"タイムアウト設定の保存処理失敗: {str(e)}", "ERROR")
 
     def load_timeouts_from_metadata(self):
         """メタデータからタイムアウト値を読み込む"""
         try:
-            app = Krita.instance()
-            if not app:
-                self.log("Kritaインスタンスが取得できません", "WARNING")
-                return
-
-            doc = app.activeDocument()
+            doc = self._get_active_document()
             if not doc:
-                self.log("アクティブなドキュメントがありません", "WARNING")
                 return
 
             # メタデータからタイムアウト値を取得
@@ -415,6 +417,7 @@ class Operations:
             export_tasks = []
             skip_count = 0
             layer_info: list[Tuple[str, str]] = []  # (layer_id, layer_name)
+            last_export: Dict[str, float] = {}  # {layer_id: file_mtime}
 
             for node in image_nodes:
                 layer_id = node.uniqueId().toString()
@@ -472,6 +475,10 @@ class Operations:
                 for (layer_id, layer_name), result in zip(layer_info, results):
                     if result is True:
                         self.log(f"  エクスポート成功: {layer_name}", "INFO")
+                        # エクスポート成功時にファイルのmtimeを記録
+                        export_path = os.path.join(directory, f"{layer_id}.exr")
+                        if os.path.exists(export_path):
+                            last_export[layer_id] = os.path.getmtime(export_path)
                     else:
                         self.log(f"  エクスポート失敗: {layer_name}", "ERROR")
 
@@ -479,6 +486,13 @@ class Operations:
                     f"エクスポート完了: 成功 {success_count}/{len(image_nodes)}個, スキップ {skip_count}個, 失敗 {fail_count}個",
                     "SUCCESS",
                 )
+
+                # last_exportメタデータを保存
+                if success_count > 0:
+                    if self.metadata_service.set_last_export(doc, last_export):
+                        self.log(f"[DEBUG] last_export保存成功", "INFO")
+                    else:
+                        self.log(f"[DEBUG] last_export保存失敗", "WARNING")
             else:
                 self.log(f"エクスポート対象なし (スキップ: {skip_count}個)", "WARNING")
 
@@ -532,7 +546,7 @@ class Operations:
         return results
 
     def _determine_update_status(
-        self, layer_id: str, file_mtime: float, last_export: Dict[str, float]
+        self, layer_id: str, file_mtime: float, last_export: Dict[str, float], last_import: Dict[str, float]
     ) -> bool:
         """ファイル更新時刻とメタデータを比較して更新要否を判定
 
@@ -540,6 +554,7 @@ class Operations:
             layer_id: レイヤーID
             file_mtime: ファイル更新時刻
             last_export: 最終エクスポート時刻の辞書
+            last_import: 最終読み込み時刻の辞書
 
         Returns:
             True: 更新あり（読み込み必要）、False: スキップ（変更なし）
@@ -548,7 +563,12 @@ class Operations:
             return True
 
         export_time = last_export[layer_id]
-        if file_mtime > export_time:
+        import_time = last_import.get(layer_id, 0)
+
+        # exportとimportのうち新しい方を基準にする
+        last_time = max(export_time, import_time)
+
+        if file_mtime > last_time:
             return True
 
         return False
@@ -569,18 +589,18 @@ class Operations:
         import asyncio
         import time
 
-        app = Krita.instance()
-        if not app:
-            self.log("Kritaインスタンスが取得できません", "ERROR")
-            return
-
-        doc = app.activeDocument()
+        doc = self._get_active_document()
         if not doc:
-            self.log("アクティブなドキュメントがありません", "ERROR")
             return
 
-        # メタデータから最終エクスポート時刻を読み込み
+        # メタデータから最終エクスポート時刻と最終読み込み時刻を読み込み
         last_export = self.metadata_service.get_last_export(doc)
+        if len(last_export) == 0:
+            self.log("レイヤーがエクスポートされた形跡がありません", "ERROR")
+            return
+
+        last_import = self.metadata_service.get_last_import(doc)
+        self.log(f"[DEBUG] last_import読み込み: {last_import}", "INFO")
 
         # SaveAllImages RPCを呼び出し
         try:
@@ -640,9 +660,13 @@ class Operations:
 
         for layer_id, file_path, file_mtime in exr_files:
             # 差分判定
-            needs_update = self._determine_update_status(
-                layer_id, file_mtime, last_export
-            )
+            try:
+                needs_update = self._determine_update_status(
+                    layer_id, file_mtime, last_export, last_import
+                )
+            except ValueError as e:
+                self.log(str(e), "ERROR")
+                return
 
             if not needs_update:
                 # スキップ（変更なし）
@@ -668,6 +692,9 @@ class Operations:
                 # 読み込み時刻を記録
                 import_time = time.time()
                 self.metadata_service.set_last_import(doc, layer_id, import_time)
+
+                # last_exportを更新（ファイルのmtimeを記録）
+                last_export[layer_id] = file_mtime
 
             except Exception as e:
                 self.log(f"  読み込み失敗: {layer.name()} - {str(e)}", "ERROR")
