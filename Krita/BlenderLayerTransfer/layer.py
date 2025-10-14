@@ -306,29 +306,63 @@ class LayerManager:
 
             self._log(f"Loaded image size: {width}x{height}")
 
-            # setPixelData()でレイヤーに適用
-            layer.setPixelData(pixel_data, 0, 0, width, height)
-
-            self._log(
-                f"Set pixel data to layer {layer_id} at (0,0) with size {width}x{height}"
+            self.apply_pixel_data_to_layer(
+                layer=layer,
+                pixel_data=pixel_data,
+                width=width,
+                height=height,
+                doc=doc,
             )
-
-            # ビューポート表示を更新
-            doc.refreshProjection()
-            self._log(f"Refreshed document projection after setting layer image")
-
-            # Kritaアプリケーション全体の表示を更新
-            view_refresh_action = self.krita_instance.action("view_refresh")
-            if view_refresh_action:
-                view_refresh_action.trigger()
-                self._log(f"Triggered view refresh")
-
             self._log(f"Successfully set layer image for {layer_id} from {image_path}")
             return True
 
         except Exception as e:
             self._log(f"ERROR: Failed to import layer from path for {layer_id}: {e}")
             return False
+
+    def apply_pixel_data_to_layer(
+        self,
+        layer: Node,
+        pixel_data: QByteArray,
+        width: int,
+        height: int,
+        doc: Document | None=None,
+    ) -> bool:
+        """Set pixel data on the layer and refresh document/view."""
+        try:
+            layer_id = layer.uniqueId().toString()
+        except Exception:
+            layer_id = layer.name() if hasattr(layer, "name") else "<unknown>"
+
+        try:
+            layer.setPixelData(pixel_data, 0, 0, width, height)
+        except Exception as exc:
+            self._log(f"ERROR: Failed to set pixel data for layer {layer_id}: {exc}")
+            raise
+
+        self._log(
+            f"Set pixel data to layer {layer_id} at (0,0) with size {width}x{height}"
+        )
+
+        target_doc = doc or self.get_active_document()
+        if target_doc:
+            try:
+                target_doc.refreshProjection()
+                self._log("Refreshed document projection after setting layer image")
+            except Exception as exc:
+                self._log(f"WARNING: Failed to refresh document projection: {exc}")
+        else:
+            self._log("WARNING: No active document for projection refresh")
+
+        try:
+            view_refresh_action = self.krita_instance.action("view_refresh")
+            if view_refresh_action:
+                view_refresh_action.trigger()
+                self._log("Triggered view refresh")
+        except Exception as exc:
+            self._log(f"WARNING: Failed to trigger view refresh: {exc}")
+
+        return True
 
     def export_layer_to_path(
         self,

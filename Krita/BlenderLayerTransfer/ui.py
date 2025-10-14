@@ -102,7 +102,7 @@ class BLTDocker(DockWidget):
 
         # レイヤー構造送信ボタン
         self.push_structure_button = QPushButton("Blenderにレイヤー構造を送信")
-        self.push_structure_button.clicked.connect(self.operations.action_push_structure)
+        self.push_structure_button.clicked.connect(self.operations.action_send_images)
         transfer_layout.addWidget(self.push_structure_button)
 
         # 画像読み込みボタン

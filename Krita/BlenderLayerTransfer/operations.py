@@ -12,6 +12,7 @@ from .layer import LayerManager
 from .metadata_service import DocumentMetadataService
 from .worker_runner import WorkerRunner
 from .error_formatter import GRPCErrorFormatter
+from .image_transfer import LayerImageTransfer, DocumentColorInfo
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.const import Status
 
@@ -38,6 +39,7 @@ class Operations:
         self.metadata_service = DocumentMetadataService(self._log)
         self.layer_manager = LayerManager(lambda msg: self._log(msg, "INFO"))
         self.worker_runner = WorkerRunner(self._log, GRPCErrorFormatter())
+        self.image_transfer = LayerImageTransfer(self.layer_manager, self._log)
 
     def _get_active_document(self):
         """アクティブなドキュメントを取得
@@ -235,6 +237,8 @@ class Operations:
         self._log = logger
         if hasattr(self, "metadata_service"):
             self.metadata_service.set_logger(logger)
+        if hasattr(self, "image_transfer"):
+            self.image_transfer.set_logger(logger)
 
 
     # UI用のアクション関数
@@ -258,7 +262,7 @@ class Operations:
             # エラーログはWorkerRunner内で出力済み
             pass
 
-    def action_push_structure(self):
+    def action_send_images(self):
         """レイヤー構造送信アクション"""
         directory = self.get_ui_value("directory", "")
         if not directory:
@@ -320,58 +324,25 @@ class Operations:
                 self.log("アクティブなドキュメントが取得できません", "ERROR")
                 return
 
-            width = doc.width()
-            height = doc.height()
-            color_depth = doc.colorDepth()
-            color_model = doc.colorModel()
-            color_profile = doc.colorProfile()
+            document_info = DocumentColorInfo(
+                width=doc.width(),
+                height=doc.height(),
+                color_depth=doc.colorDepth(),
+                color_model=doc.colorModel(),
+                color_profile=doc.colorProfile(),
+            )
 
             # 各レイヤーからpixelData()を同期的に取得し、非同期エクスポートタスクを生成
-            export_tasks = []
-            skip_count = 0
-            layer_info: list[Tuple[str, str]] = []  # (layer_id, layer_name)
-            last_export: Dict[str, float] = {}  # {layer_id: file_mtime}
+            preparation = self.image_transfer.prepare_export(
+                image_nodes=image_nodes,
+                directory=directory,
+                document_info=document_info,
+            )
+            export_tasks = preparation.tasks
+            layer_infos = preparation.layer_infos
+            skip_count = preparation.skip_count
+            last_export: Dict[str, float] = {}
 
-            for node in image_nodes:
-                layer_id = node.uniqueId().toString()
-                layer_name = node.name()
-                export_path = os.path.join(directory, f"{layer_id}.exr")
-
-                # 境界チェック
-                bounds = node.bounds()
-                if bounds.isEmpty():
-                    skip_count += 1
-                    self.log(f"  スキップ: {layer_name} (画像なし)", "INFO")
-                    continue
-
-                # pixelData()でピクセルデータを取得
-                pixel_data = node.pixelData(0, 0, width, height)
-                if not pixel_data:
-                    self.log(
-                        f"  エクスポート失敗: {layer_name} (ピクセルデータ取得失敗)",
-                        "ERROR",
-                    )
-                    continue
-
-                # QByteArrayをbytesに変換
-                pixel_data_bytes = bytes(pixel_data)
-
-                # 非同期エクスポートタスクを生成（to_threadでラップ）
-                task = asyncio.to_thread(
-                    layer_manager.export_layer_to_path,
-                    layer_id,
-                    export_path,
-                    pixel_data_bytes,
-                    width,
-                    height,
-                    color_depth,
-                    color_model,
-                    color_profile,
-                )
-                export_tasks.append(task)
-                layer_info.append((layer_id, layer_name))
-
-            # 全タスクを並列実行
             if export_tasks:
                 self.log(
                     f"{len(export_tasks)}個のレイヤーを並列エクスポート中...", "INFO"
@@ -396,11 +367,12 @@ class Operations:
                 success_count = sum(1 for r in results if r is True)
                 fail_count = sum(1 for r in results if r is False)
 
-                for (layer_id, layer_name), result in zip(layer_info, results):
+                for layer_info, result in zip(layer_infos, results):
+                    layer_id = layer_info.layer_id
+                    layer_name = layer_info.layer_name
                     if result is True:
                         self.log(f"  エクスポート成功: {layer_name}", "INFO")
-                        # エクスポート成功時にファイルのmtimeを記録
-                        export_path = os.path.join(directory, f"{layer_id}.exr")
+                        export_path = layer_info.export_path
                         if os.path.exists(export_path):
                             last_export[layer_id] = os.path.getmtime(export_path)
                     else:
@@ -528,6 +500,9 @@ class Operations:
 
         success, skip, fail = 0, 0, 0
 
+        target_color_depth = doc.colorDepth()
+        color_profile = doc.colorProfile()
+
         for layer_id, file_path, file_mtime in layer_files:
             layer = self.layer_manager.get_layer_by_id(layer_id)
             if not layer:
@@ -535,8 +510,25 @@ class Operations:
                 skip += 1
                 continue
 
+            layer_name = layer.name()
+
+            import_data = self.image_transfer.read_layer_image(
+                file_path=file_path,
+                layer_name=layer_name,
+                target_color_depth=target_color_depth,
+                color_profile=color_profile,
+            )
+            if not import_data:
+                fail += 1
+                continue
+
             try:
-                self.layer_manager.import_layer_from_path(layer_id, file_path)
+                self.layer_manager.apply_pixel_data_to_layer(
+                    layer,
+                    import_data.pixel_data,
+                    import_data.width,
+                    import_data.height,
+                )
                 self.log(f"  読み込み成功: {layer.name()}", "INFO")
                 success += 1
 
@@ -625,7 +617,7 @@ class Operations:
         # [フェーズ3] メインスレッド: ファイル処理
         exr_files = self._collect_and_filter_exr_files(directory, last_export, last_import)
         if not exr_files:
-            self.log("読み込み可能なファイルが見つかりませんでした", "WARNING")
+            self.log("フォルダ内に更新された画像が見つかりませんでした", "WARNING")
             return
 
         success, skip, fail = self._import_layers_from_files(doc, exr_files, last_export)
