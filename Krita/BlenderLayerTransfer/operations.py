@@ -10,7 +10,8 @@ from .rpc_client import BlenderRPCClient
 from .gen.layer_transfer import LayerNode, PingRequest, PushStructureRequest
 from .layer import LayerManager
 from .metadata_service import DocumentMetadataService
-from .async_runner import AsyncRunner
+from .worker_runner import WorkerRunner
+from .error_formatter import GRPCErrorFormatter
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.const import Status
 
@@ -26,6 +27,7 @@ class Operations:
         "ping": 3.0,
         "push_structure": 10.0,
         "save_all_images": 10.0,
+        "export_images": 30.0,
     }
 
     def __init__(self):
@@ -35,7 +37,7 @@ class Operations:
         self._log: Callable[[str, str], None] = self._default_log
         self.metadata_service = DocumentMetadataService(self._log)
         self.layer_manager = LayerManager(lambda msg: self._log(msg, "INFO"))
-        self.async_runner = AsyncRunner(self._log, self.get_ui_value, self.get_timeout)
+        self.worker_runner = WorkerRunner(self._log, GRPCErrorFormatter())
 
     def _get_active_document(self):
         """アクティブなドキュメントを取得
@@ -237,20 +239,24 @@ class Operations:
 
     # UI用のアクション関数
     def action_ping(self):
-        """Pingアクション（タイムアウト対応版）"""
+        """Pingアクション（WorkerRunner使用版）"""
         host = self.get_ui_value("host", "localhost")
         port = self.get_ui_value("port", 50051)
         timeout = self.get_timeout("ping")
 
         self.log(f"Ping送信中... ({host}:{port}, タイムアウト: {timeout}秒)", "INFO")
-        self.async_runner.run_async(
-            self._ping_impl,
-            timeout,
-            on_success=lambda result: self.log(
-                f"Ping成功: タイムスタンプ {result}", "SUCCESS"
-            ),
-            request_type="ping",
-        )
+
+        try:
+            result = self.worker_runner.run_and_wait(
+                self._rpc_ping(timeout=timeout),
+                timeout_sec=timeout,
+                operation_name="ping",
+                context={"host": host, "port": port, "timeout": timeout}
+            )
+            self.log(f"Ping成功: タイムスタンプ {result}", "SUCCESS")
+        except Exception:
+            # エラーログはWorkerRunner内で出力済み
+            pass
 
     def action_push_structure(self):
         """レイヤー構造送信アクション"""
@@ -374,7 +380,17 @@ class Operations:
                 async def export_all():
                     return await asyncio.gather(*export_tasks)
 
-                results = self.async_runner.run_async(export_all)
+                try:
+                    export_timeout = self.get_timeout("export_images")
+                    results = self.worker_runner.run_and_wait(
+                        export_all(),
+                        timeout_sec=export_timeout,
+                        operation_name="export_images",
+                        context={"directory": directory, "count": len(export_tasks), "timeout": export_timeout}
+                    )
+                except Exception as e:
+                    self.log(f"画像エクスポート失敗", "ERROR")
+                    return
 
                 # 結果を集計
                 success_count = sum(1 for r in results if r is True)
@@ -404,21 +420,30 @@ class Operations:
             else:
                 self.log(f"エクスポート対象なし (スキップ: {skip_count}個)", "WARNING")
 
-        def handle_success(success: bool):
-            # success=Trueの場合のみこのコールバックが呼ばれる
-            self.log("レイヤー構造の送信に成功しました", "SUCCESS")
-
+        # [フェーズ2] ワーカースレッド: RPC呼び出し
+        host = self.get_ui_value("host", "localhost")
+        port = self.get_ui_value("port", 50051)
         timeout = self.get_timeout("push_structure")
         self.log(f"タイムアウト: {timeout}秒", "INFO")
 
-        self.async_runner.run_async(
-            self._push_structure_impl,
-            directory,
-            layers,
-            timeout,
-            on_success=handle_success,
-            request_type="push_structure",
-        )
+        try:
+            success = self.worker_runner.run_and_wait(
+                self._rpc_push_structure(
+                    layers=layers,
+                    directory=directory,
+                    timeout=timeout
+                ),
+                timeout_sec=timeout,
+                operation_name="push_structure",
+                context={"host": host, "port": port, "timeout": timeout, "directory": directory}
+            )
+            if success:
+                self.log("レイヤー構造の送信に成功しました", "SUCCESS")
+            else:
+                self.log("レイヤー構造の送信に失敗しました", "ERROR")
+        except Exception:
+            # エラーログはWorkerRunner内で出力済み
+            pass
 
     def _collect_exr_files(self, directory: str) -> List[Tuple[str, str, float]]:
         """指定ディレクトリ内のOpenEXRファイルを収集
@@ -453,6 +478,78 @@ class Operations:
 
         return results
 
+    def _collect_and_filter_exr_files(
+        self,
+        directory: str,
+        last_export: Dict[str, float],
+        last_import: Dict[str, float]
+    ) -> List[Tuple[str, str, float]]:
+        """EXRファイル収集と差分判定
+
+        Args:
+            directory: ファイル収集ディレクトリ
+            last_export: レイヤー別最終エクスポート時刻
+            last_import: レイヤー別最終インポート時刻
+
+        Returns:
+            list of (layer_id, file_path, file_mtime)
+        """
+        exr_files = self._collect_exr_files(directory)
+        filtered = []
+        for layer_id, file_path, file_mtime in exr_files:
+            try:
+                needs_update = self._determine_update_status(
+                    layer_id, file_mtime, last_export, last_import
+                )
+                if needs_update:
+                    filtered.append((layer_id, file_path, file_mtime))
+            except ValueError as e:
+                self.log(str(e), "ERROR")
+                return []
+        return filtered
+
+    def _import_layers_from_files(
+        self,
+        doc,
+        layer_files: List[Tuple[str, str, float]],
+        last_export: Dict[str, float]
+    ) -> Tuple[int, int, int]:
+        """レイヤー読み込みとメタデータ更新
+
+        Args:
+            doc: アクティブドキュメント
+            layer_files: list of (layer_id, file_path, file_mtime)
+            last_export: レイヤー別最終エクスポート時刻(更新される)
+
+        Returns:
+            (success_count, skip_count, fail_count)
+        """
+        import time
+
+        success, skip, fail = 0, 0, 0
+
+        for layer_id, file_path, file_mtime in layer_files:
+            layer = self.layer_manager.get_layer_by_id(layer_id)
+            if not layer:
+                self.log(f"  スキップ: {layer_id} (レイヤーなし)", "INFO")
+                skip += 1
+                continue
+
+            try:
+                self.layer_manager.import_layer_from_path(layer_id, file_path)
+                self.log(f"  読み込み成功: {layer.name()}", "INFO")
+                success += 1
+
+                # メタデータ更新
+                import_time = time.time()
+                self.metadata_service.set_last_import(doc, layer_id, import_time)
+                last_export[layer_id] = file_mtime
+            except Exception as e:
+                self.log(f"  読み込み失敗: {layer.name()} - {str(e)}", "ERROR")
+                fail += 1
+
+        return success, skip, fail
+
     def _determine_update_status(
         self, layer_id: str, file_mtime: float, last_export: Dict[str, float], last_import: Dict[str, float]
     ) -> bool:
@@ -481,146 +578,27 @@ class Operations:
 
         return False
 
-    async def _save_and_load_images_impl(
-        self, directory: str, host: str, port: int, timeout: float
-    ):
-        """SaveAllImages RPCを呼び出して画像を保存・読み込み
+    def action_load_images(self):
+        """画像読み込みアクション(3フェーズ分離版)"""
+        directory = self.get_ui_value("directory", "")
+        if not directory:
+            self.log("保存先ディレクトリが指定されていません", "ERROR")
+            return
 
-        Args:
-            directory: 画像ディレクトリ
-            host: Blenderホスト
-            port: Blenderポート
-            timeout: タイムアウト値
-        """
-        from grpclib.exceptions import StreamTerminatedError, GRPCError
-        from grpclib.const import Status
-        import asyncio
-        import time
-
+        # [フェーズ1] メインスレッド: メタデータ取得
         doc = self._get_active_document()
         if not doc:
             return
 
-        # メタデータから最終エクスポート時刻と最終読み込み時刻を読み込み
         last_export = self.metadata_service.get_last_export(doc)
-        if len(last_export) == 0:
+        if not last_export:
             self.log("レイヤーがエクスポートされた形跡がありません", "ERROR")
             return
 
         last_import = self.metadata_service.get_last_import(doc)
         self.log(f"[DEBUG] last_import読み込み: {last_import}", "INFO")
 
-        # SaveAllImages RPCを呼び出し
-        try:
-            client = self._get_client()
-            from .gen.layer_transfer import SaveAllImagesRequest
-
-            request = SaveAllImagesRequest()
-            response = await asyncio.wait_for(
-                client.save_all_images(request), timeout=timeout
-            )
-
-            if not response.success:
-                self.log(
-                    f"画像読み込み失敗: Blender側でエラーが発生しました", "ERROR"
-                )
-                return
-
-        except StreamTerminatedError:
-            self.log(
-                f"画像読み込み失敗: Blenderサーバーに接続できません ({host}:{port})",
-                "ERROR",
-            )
-            return
-        except asyncio.TimeoutError:
-            self.log(
-                f"画像読み込み失敗: 処理がタイムアウトしました（{timeout}秒超過）", "ERROR"
-            )
-            return
-        except GRPCError as e:
-            if e.status == Status.FAILED_PRECONDITION:
-                self.log("画像読み込み失敗: Ucupaintアドオンが有効化されていません", "ERROR")
-            elif e.status == Status.NOT_FOUND:
-                self.log(
-                    f"画像読み込み失敗: ディレクトリが見つかりません ({directory})", "ERROR"
-                )
-            elif e.status == Status.INTERNAL:
-                self.log(
-                    f"画像読み込み失敗: Blender内部エラー ({e.message})", "ERROR"
-                )
-            else:
-                self.log(f"画像読み込み失敗: gRPCエラー ({e.status})", "ERROR")
-            return
-        except Exception as e:
-            self.log(f"画像読み込み失敗: {str(e)}", "ERROR")
-            return
-
-        # ファイル収集と差分判定
-        exr_files = self._collect_exr_files(directory)
-        if not exr_files:
-            self.log("読み込み可能なファイルが見つかりませんでした", "WARNING")
-            return
-
-        # レイヤー読み込み処理
-        success_count = 0
-        skip_count = 0
-        fail_count = 0
-
-        for layer_id, file_path, file_mtime in exr_files:
-            # 差分判定
-            try:
-                needs_update = self._determine_update_status(
-                    layer_id, file_mtime, last_export, last_import
-                )
-            except ValueError as e:
-                self.log(str(e), "ERROR")
-                return
-
-            if not needs_update:
-                # スキップ（変更なし）
-                layer = self.layer_manager.get_layer_by_id(layer_id)
-                layer_name = layer.name() if layer else layer_id
-                self.log(f"  スキップ: {layer_name} (変更なし)", "INFO")
-                skip_count += 1
-                continue
-
-            # レイヤー存在確認
-            layer = self.layer_manager.get_layer_by_id(layer_id)
-            if not layer:
-                self.log(f"  スキップ: {layer_id} (レイヤーなし)", "INFO")
-                skip_count += 1
-                continue
-
-            # レイヤー読み込み
-            try:
-                self.layer_manager.import_layer_from_path(layer_id, file_path)
-                self.log(f"  読み込み成功: {layer.name()}", "INFO")
-                success_count += 1
-
-                # 読み込み時刻を記録
-                import_time = time.time()
-                self.metadata_service.set_last_import(doc, layer_id, import_time)
-
-                # last_exportを更新（ファイルのmtimeを記録）
-                last_export[layer_id] = file_mtime
-
-            except Exception as e:
-                self.log(f"  読み込み失敗: {layer.name()} - {str(e)}", "ERROR")
-                fail_count += 1
-
-        # サマリーログ出力
-        self.log(
-            f"画像読み込み完了: 成功 {success_count}個, スキップ {skip_count}個, 失敗 {fail_count}個",
-            "INFO",
-        )
-
-    def action_load_images(self):
-        """画像読み込みアクション"""
-        directory = self.get_ui_value("directory", "")
-        if not directory:
-            self.log("保存先ディレクトリが指定されていません", "ERROR")
-            return
-
+        # [フェーズ2] ワーカースレッド: RPC呼び出し
         host = self.get_ui_value("host", "localhost")
         port = self.get_ui_value("port", 50051)
         timeout = self.get_timeout("save_all_images")
@@ -629,13 +607,31 @@ class Operations:
         self.log(f"接続先: {host}:{port}", "INFO")
         self.log(f"読み込み元: {directory}", "INFO")
 
-        self.async_runner.run_async(
-            self._save_and_load_images_impl,
-            directory,
-            host,
-            port,
-            timeout,
-            request_type="save_all_images",
+        try:
+            response = self.worker_runner.run_and_wait(
+                self._rpc_save_all_images(timeout=timeout),
+                timeout_sec=timeout,
+                operation_name="save_all_images",
+                context={"host": host, "port": port, "timeout": timeout, "directory": directory}
+            )
+
+            if not response.success:
+                self.log(f"画像読み込み失敗: Blender側でエラーが発生しました", "ERROR")
+                return
+        except Exception:
+            # エラーログはWorkerRunner内で出力済み
+            return
+
+        # [フェーズ3] メインスレッド: ファイル処理
+        exr_files = self._collect_and_filter_exr_files(directory, last_export, last_import)
+        if not exr_files:
+            self.log("読み込み可能なファイルが見つかりませんでした", "WARNING")
+            return
+
+        success, skip, fail = self._import_layers_from_files(doc, exr_files, last_export)
+        self.log(
+            f"画像読み込み完了: 成功 {success}個, スキップ {skip}個, 失敗 {fail}個",
+            "INFO"
         )
 
     def _get_client(self) -> BlenderRPCClient:
@@ -645,11 +641,13 @@ class Operations:
         return BlenderRPCClient(host, port)
 
     # RPC実装
-    async def _ping_impl(self, timeout: float) -> int:
-        """Ping実装（タイムアウト対応版）
+    # --- 純粋なRPC通信関数(Krita API非依存) ---
+
+    async def _rpc_ping(self, timeout: float) -> int:
+        """Ping RPC呼び出し(Krita API非依存)
 
         Args:
-            timeout: タイムアウト値（秒）
+            timeout: タイムアウト値(秒)
 
         Returns:
             レスポンスのタイムスタンプ
@@ -658,22 +656,37 @@ class Operations:
         response = await client.ping(PingRequest(), timeout=timeout)
         return response.timestamp
 
-    async def _push_structure_impl(
-        self, directory: str, layers: list[LayerNode], timeout: float
+    async def _rpc_push_structure(
+        self, layers: list[LayerNode], directory: str, timeout: float
     ) -> bool:
-        """レイヤー構造送信実装（タイムアウト対応版）
+        """PushStructure RPC呼び出し(Krita API非依存)
 
         Args:
+            layers: レイヤー階層構造
             directory: 保存先ディレクトリ
-            layers: レイヤー構造
-            timeout: タイムアウト値（秒）
+            timeout: タイムアウト値(秒)
 
         Returns:
             成功フラグ
         """
-        self.log("Blenderに送信中...", "INFO")
         client = self._get_client()
         response = await client.push_structure(
             PushStructureRequest(structure=layers, directory=directory), timeout=timeout
         )
         return response.success
+
+    async def _rpc_save_all_images(self, timeout: float):
+        """SaveAllImages RPC呼び出し(Krita API非依存)
+
+        Args:
+            timeout: タイムアウト値(秒)
+
+        Returns:
+            SaveAllImagesResponse
+        """
+        from .gen.layer_transfer import SaveAllImagesRequest
+        client = self._get_client()
+        response = await asyncio.wait_for(
+            client.save_all_images(SaveAllImagesRequest()), timeout=timeout
+        )
+        return response

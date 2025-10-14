@@ -13,7 +13,7 @@ gRPCベースのクライアント・サーバーアーキテクチャ:
 - **gRPC**: grpclib（Pythonネイティブの非同期gRPCライブラリ）
 - **Protocol Buffers**: betterproto（コード生成とシリアライゼーション）
 - **画像処理**: OpenEXR + imath（高精度画像形式）
-- **非同期通信**: asyncio + websockets
+- **非同期処理**: asyncio（専用ワーカースレッドでイベントループを実行）
 - **UI**: PyQt5（Krita標準）
 
 ### 主要依存関係

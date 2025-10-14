@@ -20,3 +20,13 @@ dev = [
     "pyqt5-stubs>=5.15.6.0",
     "pytest>=8.4.2",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+# テストのみをインポート
+norecursedirs = [".git", ".venv", "__pycache__"]
+# conftest.pyを最初にロード
+pythonpath = ["tests"]

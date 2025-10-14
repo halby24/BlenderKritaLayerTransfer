@@ -40,12 +40,19 @@ BlenderLayerTransfer/
 ├── gen/                        # 生成されたコード
 │   └── layer_transfer/         # betterprotoで生成されたgRPCスタブ
 │       └── __init__.py
+├── tests/                      # テストコード
+│   ├── conftest.py             # pytestモック設定
+│   ├── manual_test.py          # WorkerRunner手動検証
+│   ├── test_worker_runner.py   # WorkerRunnerユニットテスト
+│   └── test_rpc_functions.py   # RPC関数テスト
 ├── __init__.py                 # Kritaプラグインエントリーポイント
 ├── context.py                  # グローバルコンテキスト管理
 ├── ui.py                       # Docker UI（PyQt5）
 ├── rpc_client.py               # gRPCクライアント（grpclib）
 ├── operations.py               # 操作ロジック（レイヤー転送、保存）
 ├── layer.py                    # レイヤーマネージャー
+├── worker_runner.py            # 専用ワーカースレッドでasyncio実行
+├── error_formatter.py          # gRPCエラーメッセージフォーマッター
 ├── pyproject.toml              # Pythonプロジェクト設定（uv）
 ├── CLAUDE.md                   # Claude Codeプロジェクト設定
 └── save_all_images_plan.md     # SaveAllImages機能の実装計画
@@ -58,15 +65,19 @@ BlenderLayerTransfer/
 #### モジュール構成
 - **`__init__.py`**: Kritaプラグイン登録、Extensionクラス、Dockerウィジェット登録
 - **`ui.py`**: `BLTDocker`（PyQt5ウィジェット）、UI構築、イベントハンドリング
-- **`operations.py`**: `Operations`クラス、非同期RPC呼び出し、メタデータ管理
+- **`operations.py`**: `Operations`クラス、RPC呼び出しオーケストレーション、メタデータ管理
 - **`rpc_client.py`**: `BlenderRPCClient`（`BlenderStub`を継承）、都度接続管理
 - **`layer.py`**: `LayerManager`クラス、レイヤーのインポート/エクスポート
+- **`worker_runner.py`**: `WorkerRunner`クラス、ワーカースレッドでのasyncio実行管理
+- **`error_formatter.py`**: `GRPCErrorFormatter`クラス、gRPCエラーの日本語メッセージ生成
 - **`context.py`**: `ctx`グローバル辞書、ImageMagickパスなどの設定保持
 
 #### 非同期パターン
-- **asyncio**: すべてのRPC呼び出しは非同期
-- **QEventLoop**: `qasyncio`を使用してQt UIループとasyncioを統合
+- **WorkerRunner**: 専用ワーカースレッドで独立したasyncioイベントループを実行
+- **スレッド分離**: Krita API呼び出しはメインスレッド、gRPC呼び出しはワーカースレッド
+- **同期的待機**: メインスレッドはthreading.Eventを使用してワーカースレッドの完了を待機
 - **タイムアウト**: 操作ごとに設定可能なタイムアウト（デフォルト値あり）
+- **エラー処理**: GRPCErrorFormatterによる統一的な日本語エラーメッセージ生成
 
 #### メタデータ永続化
 - **Kritaドキュメントアノテーション**: `doc.setAnnotation(key, json.dumps(data))`でメタデータを保存

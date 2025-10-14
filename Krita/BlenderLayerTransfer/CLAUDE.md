@@ -16,6 +16,7 @@ Kiro-style Spec Driven Development implementation using claude code slash comman
 
 ### Active Specifications
 - **krita-blender-image-load**: Blenderから画像を読み込む機能
+- **krita-async-worker-thread-migration**: Krita側の非同期操作を専用ワーカースレッドに移行する設計改善
 - Check `.kiro/specs/` for active specifications
 - Use `/kiro:spec-status [feature-name]` to check progress
 
