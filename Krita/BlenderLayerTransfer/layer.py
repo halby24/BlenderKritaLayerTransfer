@@ -6,7 +6,6 @@ from PyKrita.krita import *
 
 from typing import List, Optional, Callable
 import os
-import asyncio
 import numpy as np
 import OpenEXR
 import Imath
@@ -241,7 +240,7 @@ class LayerManager:
 
         # 同期エクスポート処理
         try:
-            result = self.export_layer_to_path_sync(
+            result = self.export_layer_to_path(
                 layer_id,
                 export_path,
                 pixel_data_bytes,
@@ -331,7 +330,7 @@ class LayerManager:
             self._log(f"ERROR: Failed to import layer from path for {layer_id}: {e}")
             return False
 
-    def export_layer_to_path_sync(
+    def export_layer_to_path(
         self,
         layer_id: str,
         export_path: str,

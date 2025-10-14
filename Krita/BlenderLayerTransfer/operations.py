@@ -234,30 +234,6 @@ class Operations:
         if hasattr(self, "metadata_service"):
             self.metadata_service.set_logger(logger)
 
-    def _run_async(
-        self,
-        async_func: Callable[[Unpack[Ts]], Coroutine[Any, Any, T]],
-        *args: Unpack[Ts],
-        on_success: Optional[Callable[[T], None]] = None,
-        on_error: Optional[Callable[[Exception], None]] = None,
-        request_type: Optional[str] = None,
-    ) -> None:
-        """非同期関数を同期的に実行する共通処理
-
-        Args:
-            async_func: 実行する非同期関数
-            args: 関数の引数
-            on_success: 成功時のコールバック
-            on_error: エラー時のコールバック
-            request_type: リクエスト種別（エラーログ用）
-        """
-        self.async_runner.run_async(
-            async_func,
-            *args,
-            on_success=on_success,
-            on_error=on_error,
-            request_type=request_type,
-        )
 
     # UI用のアクション関数
     def action_ping(self):
@@ -267,7 +243,7 @@ class Operations:
         timeout = self.get_timeout("ping")
 
         self.log(f"Ping送信中... ({host}:{port}, タイムアウト: {timeout}秒)", "INFO")
-        self._run_async(
+        self.async_runner.run_async(
             self._ping_impl,
             timeout,
             on_success=lambda result: self.log(
@@ -376,7 +352,7 @@ class Operations:
 
                 # 非同期エクスポートタスクを生成（to_threadでラップ）
                 task = asyncio.to_thread(
-                    layer_manager.export_layer_to_path_sync,
+                    layer_manager.export_layer_to_path,
                     layer_id,
                     export_path,
                     pixel_data_bytes,
@@ -398,7 +374,7 @@ class Operations:
                 async def export_all():
                     return await asyncio.gather(*export_tasks)
 
-                results = asyncio.run(export_all())
+                results = self.async_runner.run_async(export_all)
 
                 # 結果を集計
                 success_count = sum(1 for r in results if r is True)
@@ -435,7 +411,7 @@ class Operations:
         timeout = self.get_timeout("push_structure")
         self.log(f"タイムアウト: {timeout}秒", "INFO")
 
-        self._run_async(
+        self.async_runner.run_async(
             self._push_structure_impl,
             directory,
             layers,
@@ -653,7 +629,7 @@ class Operations:
         self.log(f"接続先: {host}:{port}", "INFO")
         self.log(f"読み込み元: {directory}", "INFO")
 
-        self._run_async(
+        self.async_runner.run_async(
             self._save_and_load_images_impl,
             directory,
             host,
