@@ -239,19 +239,17 @@ class LayerManager:
         # QByteArrayをbytesに変換
         pixel_data_bytes = bytes(pixel_data)
 
-        # 非同期エクスポート処理を同期実行
+        # 同期エクスポート処理
         try:
-            result = asyncio.run(
-                self.export_layer_to_path_async(
-                    layer_id,
-                    export_path,
-                    pixel_data_bytes,
-                    width,
-                    height,
-                    color_depth,
-                    color_model,
-                    color_profile,
-                )
+            result = self.export_layer_to_path_sync(
+                layer_id,
+                export_path,
+                pixel_data_bytes,
+                width,
+                height,
+                color_depth,
+                color_model,
+                color_profile,
             )
             return result
         except Exception as e:
@@ -287,7 +285,7 @@ class LayerManager:
         target_color_depth = doc.colorDepth()
         color_profile = doc.colorProfile()
 
-        # 非同期読み込み処理を同期実行
+        # 同期読み込み処理
         try:
             pixel_data_bytes = self.load_exr_to_qbytearray(
                 image_path, target_color_depth, color_profile
@@ -333,7 +331,7 @@ class LayerManager:
             self._log(f"ERROR: Failed to import layer from path for {layer_id}: {e}")
             return False
 
-    async def export_layer_to_path_async(
+    def export_layer_to_path_sync(
         self,
         layer_id: str,
         export_path: str,
@@ -344,7 +342,7 @@ class LayerManager:
         color_model: str,
         color_profile: str,
     ) -> Optional[bool]:
-        """ピクセルデータからOpenEXRファイルに非同期エクスポート（Krita API非依存）
+        """ピクセルデータからOpenEXRファイルに同期エクスポート（Krita API非依存）
 
         Args:
             layer_id: レイヤーID

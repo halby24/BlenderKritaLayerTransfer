@@ -10,6 +10,7 @@ from .rpc_client import BlenderRPCClient
 from .gen.layer_transfer import LayerNode, PingRequest, PushStructureRequest
 from .layer import LayerManager
 from .metadata_service import DocumentMetadataService
+from .async_runner import AsyncRunner
 from grpclib.exceptions import GRPCError, StreamTerminatedError
 from grpclib.const import Status
 
@@ -34,6 +35,7 @@ class Operations:
         self._log: Callable[[str, str], None] = self._default_log
         self.metadata_service = DocumentMetadataService(self._log)
         self.layer_manager = LayerManager(lambda msg: self._log(msg, "INFO"))
+        self.async_runner = AsyncRunner(self._log, self.get_ui_value, self.get_timeout)
 
     def _get_active_document(self):
         """アクティブなドキュメントを取得
@@ -240,7 +242,7 @@ class Operations:
         on_error: Optional[Callable[[Exception], None]] = None,
         request_type: Optional[str] = None,
     ) -> None:
-        """非同期関数を同期的に実行する共通処理（エラーハンドリング強化版）
+        """非同期関数を同期的に実行する共通処理
 
         Args:
             async_func: 実行する非同期関数
@@ -249,84 +251,13 @@ class Operations:
             on_error: エラー時のコールバック
             request_type: リクエスト種別（エラーログ用）
         """
-        try:
-            result = asyncio.run(async_func(*args))
-            if on_success:
-                on_success(result)
-            else:
-                self.log(f"完了: {result}", "SUCCESS")
-        except GRPCError as e:
-            # gRPCエラーの種別に応じて詳細なログ出力
-            host = self.get_ui_value("host", "localhost")
-            port = self.get_ui_value("port", 50051)
-
-            if e.status == Status.DEADLINE_EXCEEDED:
-                # タイムアウトエラー
-                timeout = self.get_timeout(request_type) if request_type else "不明"
-                error_msg = f"処理がタイムアウトしました（{timeout}秒超過）"
-                if request_type:
-                    if request_type == "ping":
-                        error_msg = f"Ping失敗: {error_msg}"
-                    elif request_type == "push_structure":
-                        error_msg = f"レイヤー構造送信失敗: {error_msg}"
-                self.log(error_msg, "ERROR")
-            elif e.status == Status.UNAVAILABLE:
-                # 接続エラー
-                error_msg = f"Blenderサーバーに接続できません ({host}:{port})"
-                if request_type:
-                    if request_type == "ping":
-                        error_msg = f"Ping失敗: {error_msg}"
-                    elif request_type == "push_structure":
-                        error_msg = f"レイヤー構造送信失敗: {error_msg}"
-                self.log(error_msg, "ERROR")
-            elif e.status == Status.FAILED_PRECONDITION:
-                # 前提条件エラー（Ucupaint無効など）
-                error_msg = "Ucupaintアドオンが有効化されていません"
-                if e.message:
-                    error_msg = f"{error_msg} - {e.message}"
-                self.log(error_msg, "ERROR")
-            elif e.status == Status.NOT_FOUND:
-                # ファイル未検出エラー
-                error_msg = "指定されたファイルが見つかりません"
-                if e.message:
-                    error_msg = f"{error_msg} - {e.message}"
-                self.log(error_msg, "ERROR")
-            elif e.status == Status.INVALID_ARGUMENT:
-                # 不正な引数エラー
-                error_msg = "不正な引数です"
-                if e.message:
-                    error_msg = f"{error_msg} - {e.message}"
-                self.log(error_msg, "ERROR")
-            elif e.status == Status.INTERNAL:
-                # 内部エラー
-                error_msg = "予期しないエラーが発生しました"
-                if e.message:
-                    error_msg = f"{error_msg}: {e.message}"
-                self.log(error_msg, "ERROR")
-            else:
-                # その他のgRPCエラー
-                error_msg = f"予期しないエラーが発生しました"
-                if e.message:
-                    error_msg = f"{error_msg}: {e.message}"
-                error_msg += f" (Status: {e.status})"
-                self.log(error_msg, "ERROR")
-
-            # デバッグモード時はスタックトレースを出力
-            import traceback
-
-            self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
-
-            if on_error:
-                on_error(e)
-        except Exception as e:
-            import traceback
-
-            if on_error:
-                on_error(e)
-            else:
-                self.log(f"エラーが発生しました: {str(e)}", "ERROR")
-                if hasattr(e, "__traceback__"):
-                    self.log(f"スタックトレース:\n{traceback.format_exc()}", "ERROR")
+        self.async_runner.run_async(
+            async_func,
+            *args,
+            on_success=on_success,
+            on_error=on_error,
+            request_type=request_type,
+        )
 
     # UI用のアクション関数
     def action_ping(self):
@@ -443,8 +374,9 @@ class Operations:
                 # QByteArrayをbytesに変換
                 pixel_data_bytes = bytes(pixel_data)
 
-                # 非同期エクスポートタスクを生成
-                task = layer_manager.export_layer_to_path_async(
+                # 非同期エクスポートタスクを生成（to_threadでラップ）
+                task = asyncio.to_thread(
+                    layer_manager.export_layer_to_path_sync,
                     layer_id,
                     export_path,
                     pixel_data_bytes,
