@@ -1,32 +1,18 @@
+from typing import TypeVar
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from krita import *
+from view_model import Property, ViewModel
 
-# 処理部分をインポート
-from .operations import Operations
-
+T = TypeVar('T')
 
 class BLTDocker(DockWidget):
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Blender Layer Transfer")
-        self.operations = Operations()
+        self.view_model = ViewModel()
         self.setup_ui()
-        self.setup_operations()
-
-        # BLTExtensionへのdocker参照を設定
-        try:
-            # Krita.instance()からextensionを取得
-            krita_app = Krita.instance()
-            # Extensions一覧からBLTExtensionを探す
-            for extension in krita_app.extensions():
-                # BLTExtensionクラスかチェック
-                if hasattr(extension, 'set_docker_instance'):
-                    extension.set_docker_instance(self)
-                    break
-        except Exception as e:
-            print(f"Extension参照設定エラー: {e}")
 
     def setup_ui(self):
         """UIを設定"""
@@ -42,7 +28,7 @@ class BLTDocker(DockWidget):
         # ホスト設定
         connection_layout.addWidget(QLabel("ホスト:"), 0, 0)
         self.host_edit = QLineEdit("localhost")
-        self.host_edit.textEdited.connect(self.on_host_changed)
+        self.bind(self.host_edit, self.view_model.host)
         connection_layout.addWidget(self.host_edit, 0, 1)
 
         # ポート設定
@@ -50,7 +36,7 @@ class BLTDocker(DockWidget):
         self.port_spinbox = QSpinBox()
         self.port_spinbox.setRange(1024, 65535)
         self.port_spinbox.setValue(50051)
-        self.port_spinbox.valueChanged.connect(self.on_port_changed)
+        self.bind(self.port_spinbox, self.view_model.port)
         connection_layout.addWidget(self.port_spinbox, 1, 1)
 
         connection_group.setLayout(connection_layout)
@@ -60,11 +46,6 @@ class BLTDocker(DockWidget):
         folder_group = QGroupBox("フォルダ設定")
         folder_layout = QVBoxLayout()
 
-        # ドキュメントからディレクトリ読み込みボタン
-        self.load_dir_button = QPushButton("ドキュメントから保存先を読み込み")
-        self.load_dir_button.clicked.connect(self.operations.load_directory_from_metadata)
-        folder_layout.addWidget(self.load_dir_button)
-
         # ディレクトリ設定欄
         dir_label = QLabel("画像ディレクトリ:")
         folder_layout.addWidget(dir_label)
@@ -72,7 +53,7 @@ class BLTDocker(DockWidget):
         # ディレクトリ入力とフォルダ選択ボタンを横に配置
         dir_layout = QHBoxLayout()
         self.dir_edit = QLineEdit()
-        self.dir_edit.textEdited.connect(self.on_directory_changed)
+        self.bind(self.dir_edit, self.view_model.directory)
         dir_layout.addWidget(self.dir_edit)
 
         self.browse_button = QPushButton("...")
@@ -122,7 +103,7 @@ class BLTDocker(DockWidget):
         self.timeout_ping_spinbox = QSpinBox()
         self.timeout_ping_spinbox.setRange(1, 1000)
         self.timeout_ping_spinbox.setValue(3)
-        self.timeout_ping_spinbox.valueChanged.connect(self.on_timeout_ping_changed)
+        self.bind(self.timeout_ping_spinbox, self.view_model.timeout_ping)
         timeout_layout.addWidget(self.timeout_ping_spinbox, 0, 1)
 
         # PushStructureタイムアウト
@@ -130,7 +111,7 @@ class BLTDocker(DockWidget):
         self.timeout_push_structure_spinbox = QSpinBox()
         self.timeout_push_structure_spinbox.setRange(1, 1000)
         self.timeout_push_structure_spinbox.setValue(10)
-        self.timeout_push_structure_spinbox.valueChanged.connect(self.on_timeout_push_structure_changed)
+        self.bind(self.timeout_push_structure_spinbox, self.view_model.timeout_push_structure)
         timeout_layout.addWidget(self.timeout_push_structure_spinbox, 1, 1)
 
         timeout_group.setLayout(timeout_layout)
@@ -147,60 +128,15 @@ class BLTDocker(DockWidget):
 
         layout.addStretch()
 
-    def setup_operations(self):
-        """Operationsの設定"""
-        # UI値設定コールバック
-        self.operations.set_ui_setter("host", lambda value: self.host_edit.setText(value))
-        self.operations.set_ui_setter("port", lambda value: self.port_spinbox.setValue(value))
-        self.operations.set_ui_setter("directory", lambda value: self.dir_edit.setText(value))
-        self.operations.set_ui_setter("timeout_ping", lambda value: self.timeout_ping_spinbox.setValue(int(value)))
-        self.operations.set_ui_setter("timeout_push_structure", lambda value: self.timeout_push_structure_spinbox.setValue(int(value)))
-
-        # ログ出力をUIに接続
-        self.operations.log = self.add_log
-
-        # NOTE: タイムアウト値の読み込みはドキュメント開封時に実行されるため、ここでは削除
-
-    def on_host_changed(self, text: str):
-        """ホストが変更されたときの処理"""
-        self.operations.set_ui_value("host", text)
-
-    def on_port_changed(self, value: int):
-        """ポートが変更されたときの処理"""
-        self.operations.set_ui_value("port", value)
-
-    def on_directory_changed(self, text: str):
-        """ディレクトリが変更されたときの処理"""
-        self.operations.set_ui_value("directory", text)
-
-    def on_timeout_ping_changed(self, value: int):
-        """Pingタイムアウト値が変更されたときの処理"""
-        self.operations.set_timeout("ping", float(value))
-
-    def on_timeout_push_structure_changed(self, value: int):
-        """PushStructureタイムアウト値が変更されたときの処理"""
-        self.operations.set_timeout("push_structure", float(value))
-
-    def add_log(self, message: str, level: str = "INFO"):
-        """ログメッセージを追加
-
-        Args:
-            message: ログメッセージ
-            level: ログレベル (INFO, ERROR, SUCCESS, WARNING)
-        """
-        from datetime import datetime
-        timestamp = datetime.now().strftime("%H:%M:%S")
-
-        # レベルに応じて色を設定
-        color = {
-            "INFO": "white",
-            "SUCCESS": "green",
-            "WARNING": "orange",
-            "ERROR": "red"
-        }.get(level, "white")
-
-        formatted_msg = f'<span style="color: {color}">[{timestamp}] [{level}] {message}</span>'
-        self.log_text.append(formatted_msg)
+    @staticmethod
+    def bind(widget: QSpinBox | QLineEdit,
+             prop: Property[T]):
+        if isinstance(widget, QSpinBox):
+            widget.valueChanged.connect(prop.setValue)
+            prop.valueChanged.connect(widget.setValue)
+        else:
+            widget.textEdited.connect(prop.setValue)
+            prop.valueChanged.connect(widget.setText)
 
     def browse_directory(self):
         """フォルダ選択ダイアログを開く"""
@@ -213,9 +149,6 @@ class BLTDocker(DockWidget):
         )
         if directory:
             self.dir_edit.setText(directory)
-            self.on_directory_changed(directory)
-            self.operations.save_directory_to_metadata()
-
 
     def canvasChanged(self, canvas: Canvas):
         pass

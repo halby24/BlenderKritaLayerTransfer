@@ -19,6 +19,9 @@ dev = [
     "mypy-protobuf>=3.6.0",
     "pyqt5-stubs>=5.15.6.0",
     "pytest>=8.4.2",
+    "pyqt5>=5.15.11",
+    "pyqt5-qt5>=5.15.2",
+    "pyst5-sip>=12.17.1"
 ]
 
 [tool.pytest.ini_options]

@@ -6,10 +6,9 @@ import asyncio
 import os
 from dataclasses import dataclass
 from typing import Any, Callable, Coroutine, List, Optional
-
 import OpenEXR
-from PyKrita.krita import QByteArray
-
+from PyQt5.QtCore import QByteArray
+from PyKrita.krita import Node
 from .layer import LayerManager
 
 
@@ -43,8 +42,8 @@ class ImportLayerData:
     height: int
 
 
-class LayerImageTransfer:
-    """レイヤーの画像入出力処理を担当する補助クラス。"""
+class ImageIO:
+    """画像入出力処理を担当するクラス"""
 
     def __init__(
         self,
@@ -59,7 +58,7 @@ class LayerImageTransfer:
 
     def prepare_export(
         self,
-        image_nodes: List[Any],
+        image_nodes: List[Node],
         directory: str,
         document_info: DocumentColorInfo,
     ) -> ExportPreparationResult:
@@ -120,7 +119,76 @@ class LayerImageTransfer:
             skip_count=skip_count,
         )
 
-    def read_layer_image(
+
+    def export_image(self, layer_id: str, export_path: str) -> Optional[bool]:
+        """レイヤーをOpenEXRファイルとしてエクスポート（pixelData使用）"""
+        self._log(
+            f"export_layer_to_path called with layer_id: {layer_id}, export_path: {export_path}"
+            , "INFO"
+        )
+
+        layer = self.get_layer_by_id(layer_id)
+        if not layer:
+            self._log(f"ERROR: Layer not found for ID: {layer_id}")
+            return False
+
+        # レイヤーの境界を取得
+        bounds = layer.bounds()
+        self._log(
+            f"Layer bounds for {layer_id}: x={bounds.x()}, y={bounds.y()}, w={bounds.width()}, h={bounds.height()}"
+            , "INFO"
+        )
+
+        # 境界が空の場合はスキップ
+        if bounds.isEmpty():
+            self._log(f"SKIP: Layer has no content (empty bounds): {layer_id}", "INFO")
+            return None
+
+        # ドキュメント情報を取得
+        doc = self.get_active_document()
+        if not doc:
+            self._log(f"ERROR: No active document", "ERROR")
+            return False
+
+        # ドキュメントサイズ全体でpixelData()を取得
+        width = doc.width()
+        height = doc.height()
+        color_depth = doc.colorDepth()
+        color_model = doc.colorModel()
+        color_profile = doc.colorProfile()
+
+        self._log(
+            f"Getting pixel data: {width}x{height}, depth={color_depth}, model={color_model}, profile={color_profile}"
+            , "INFO"
+        )
+
+        # pixelData()でピクセルデータを取得
+        pixel_data = layer.pixelData(0, 0, width, height)
+        if not pixel_data:
+            self._log(f"ERROR: Failed to get pixel data for layer {layer_id}")
+            return False
+
+        # QByteArrayをbytesに変換
+        pixel_data_bytes = bytes(pixel_data)
+
+        # 同期エクスポート処理
+        try:
+            result = self.export_image(
+                layer_id,
+                export_path,
+                pixel_data_bytes,
+                width,
+                height,
+                color_depth,
+                color_model,
+                color_profile,
+            )
+            return result
+        except Exception as e:
+            self._log(f"ERROR: Failed to export layer to path for {layer_id}: {e}")
+            return False
+
+    def read_image(
         self,
         file_path: str,
         layer_name: str,
