@@ -17,9 +17,8 @@
 """
 
 import bpy
-import os
-from typing import TYPE_CHECKING, Any, Optional, Literal
-from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Optional
+from dataclasses import dataclass
 import importlib.util
 
 if TYPE_CHECKING:
@@ -59,17 +58,65 @@ class LayerOptions:
         return {k: v for k, v in self.__dict__.items() if v is not None}
 
 
+class YPaintContext:
+    """YPaint(ucupaint)のコンテキストアクセスを管理"""
+
+    def __init__(self):
+        self._yp_node: bpy.types.Node | None = None
+        self._yp: "Root.YPaint" | None = None
+        self._initialize()
+
+    def _initialize(self):
+        """YPaintコンテキストを初期化"""
+        if not bpy.context.object or not bpy.context.object.active_material:
+            raise ExternalAddonError("アクティブなマテリアルが見つかりません")
+
+        self._yp_node = self._find_yp_node(bpy.context.object.active_material)
+        if not self._yp_node:
+            raise ExternalAddonError("ucupaintノードが見つかりません")
+
+        assert hasattr(self._yp_node.node_tree, "yp"), "ucupaintノードのyp属性が見つかりません"
+        self._yp = self._yp_node.node_tree.yp
+
+    def _find_yp_node(self, material: bpy.types.Material) -> bpy.types.Node | None:
+        """マテリアル内でY Paintノードを検索"""
+        if not material or not material.node_tree:
+            return None
+
+        for node in material.node_tree.nodes:
+            if node.type == "GROUP" and hasattr(node.node_tree, "yp"):
+                return node
+        return None
+
+    def get_layer_count(self) -> int:
+        return len(self._yp.layers)
+
+    def get_active_layer_index(self) -> int:
+        return self._yp.active_layer_index
+
+    def set_acitve_layer_index(self, index: int):
+        if index < 0 or index >= len(self._yp.layers):
+            raise ExternalAddonError(f"無効なレイヤーインデックス: {index}")
+        self._yp.active_layer_index = index
+
+    def get_active_layer(self) -> Layer:
+        return self._yp.layers[self._yp.active_layer_index]
+
+    def get_layer(self, index: int) -> Layer:
+        if index < 0 or index >= len(self._yp.layers):
+            raise ExternalAddonError(f"無効なレイヤーインデックス: {index}")
+        return self._yp.layers[index]
+
+
 class UcupaintApi:
     """ucupaintアドオンのインポートと機能提供"""
 
     def __init__(self):
-        self._cached_modules = {}
-        self._yp_node = None
-        self._yp = None
         try:
             self._init_modules()
         except Exception as e:
             print(f"⚠️ UCUPaintモジュール初期化エラー: {e}")
+        self._yp_context = YPaintContext()
 
     @staticmethod
     def _get_default_uv_map() -> str | None:
@@ -81,7 +128,6 @@ class UcupaintApi:
 
     def _init_modules(self):
         """初期化時に必要なモジュールをまとめて取得"""
-        # 必要なモジュールを事前に取得してチェック
         exist_common = importlib.util.find_spec("bl_ext.blender_org.ucupaint.common")
         exist_layer = importlib.util.find_spec("bl_ext.blender_org.ucupaint.Layer")
 
@@ -90,81 +136,6 @@ class UcupaintApi:
 
         print("✅ UCUPaintモジュールの初期化完了")
 
-    def _get_yp(self):
-        """現在のコンテキストからY Paintノードを取得"""
-        if not bpy.context.object or not bpy.context.object.active_material:
-            raise ExternalAddonError("アクティブなマテリアルが見つかりません")
-
-        self._yp_node = self._find_yp_node(bpy.context.object.active_material)
-        if not self._yp_node:
-            raise ExternalAddonError("ucupaintノードが見つかりません")
-
-        if not hasattr(self._yp_node.node_tree, "yp"):
-            raise ExternalAddonError("ucupaintノードにypプロパティがありません")
-
-        self._yp: Root.YPaint = self._yp_node.node_tree.yp
-
-    def _ensure_yp(self):
-        """ypが初期化されていることを確認（必要なら取得）"""
-        if self._yp is None or self._yp_node is None:
-            self._get_yp()
-
-    def _find_yp_node(self, material: bpy.types.Material) -> Optional[bpy.types.Node]:
-        """マテリアル内でY Paintノードを検索"""
-        if not material or not material.node_tree:
-            return None
-
-        for node in material.node_tree.nodes:
-            if node.type == "GROUP" and hasattr(node.node_tree, "yp"):
-                return node
-        return None
-
-    def add_layer_from_file(
-        self,
-        name: str,
-        filepath: str,
-        blend_mode: str = "MIX",
-        relative: bool = False,
-        options: LayerOptions | None = None,
-    ) -> int:
-        """ファイルからレイヤー追加
-
-        Args:
-            name: レイヤー名
-            filepath: 画像ファイルパス
-            blend_mode: ブレンドモード
-            relative: 相対パス使用
-            options: width, height, uv_map等の追加オプション
-        """
-        self._ensure_yp()
-
-        if not os.path.exists(filepath):
-            raise ExternalAddonError(f"ファイルが見つかりません: {filepath}")
-
-        directory = os.path.dirname(filepath)
-        filename = os.path.basename(filepath)
-
-        operator_params = {"relative": relative}
-        if options:
-            operator_params.update(options.to_dict())
-
-        result = bpy.ops.wm.y_open_image_to_layer(
-            directory=directory,
-            files=[{"name": filename}],
-            blend_type=blend_mode,
-            **operator_params,
-        )
-
-        if result != {"FINISHED"}:
-            raise ExternalAddonError(f"画像レイヤー作成失敗: {result}")
-
-        layer_index = self._yp.active_layer_index
-        if name:
-            layer = self._yp.layers[layer_index]
-            layer.name = name
-
-        return layer_index
-
     def add_layer_from_image(
         self,
         name: str,
@@ -172,15 +143,7 @@ class UcupaintApi:
         blend_mode: str = "MIX",
         options: LayerOptions | None = None,
     ) -> int:
-        """Blender画像からレイヤー追加（y_open_available_data_to_layer使用）
-
-        Args:
-            name: レイヤー名
-            image: Blender画像オブジェクト
-            blend_mode: ブレンドモード
-            options: interpolation, texcoord_type, uv_map等の追加オプション
-        """
-        self._ensure_yp()
+        """Blender画像からレイヤー追加（y_open_available_data_to_layer使用）"""
 
         # 画像が存在しない場合はエラー
         if image.name not in bpy.data.images:
@@ -216,15 +179,12 @@ class UcupaintApi:
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-        # 作成されたレイヤーのインデックスを取得
-        layer_index = self._yp.active_layer_index
-
         # レイヤー名を変更（画像名と異なる場合）
         if name and name != image.name:
-            layer = self._yp.layers[layer_index]
+            layer = self._yp_context.get_active_layer()
             layer.name = name
 
-        return layer_index
+        return self._yp_context.get_active_layer_index()
 
     def add_layer_solid(
         self,
@@ -233,15 +193,7 @@ class UcupaintApi:
         blend_mode: str = "MIX",
         options: LayerOptions | None = None,
     ) -> int:
-        """単色レイヤー追加
-
-        Args:
-            name: レイヤー名
-            color: RGBカラータプル
-            blend_mode: ブレンドモード
-            options: width, height, uv_map等の追加オプション
-        """
-        self._ensure_yp()
+        """単色レイヤー追加"""
 
         operator_params = {
             "name": name,
@@ -260,7 +212,7 @@ class UcupaintApi:
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-        return self._yp.active_layer_index
+        return self._yp_context.get_active_layer_index()
 
     def add_layer_empty(
         self,
@@ -279,7 +231,6 @@ class UcupaintApi:
             height: 高さ（デフォルト1024）
             options: uv_map等の追加オプション
         """
-        self._ensure_yp()
 
         operator_params = {
             "name": name,
@@ -303,7 +254,7 @@ class UcupaintApi:
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"レイヤー作成失敗: {result}")
 
-        return self._yp.active_layer_index
+        return self._yp_context.get_active_layer_index()
 
     def add_layer_group(
         self,
@@ -316,7 +267,6 @@ class UcupaintApi:
             name: レイヤー名
             blend_mode: ブレンドモード
         """
-        self._ensure_yp()
 
         operator_params = {
             "name": name,
@@ -329,66 +279,67 @@ class UcupaintApi:
         if result != {"FINISHED"}:
             raise ExternalAddonError(f"グループレイヤー作成失敗: {result}")
 
-        return self._yp.active_layer_index
+        return self._yp_context.get_active_layer_index()
 
     def reset_ucupaint_to_clean_state(self):
-        """ucupaintを完全にクリーンな状態にリセット（Operator使用）
+        """ucupaintを完全にクリーンな状態にリセット（Operator使用）"""
+
+        layer_count = self._yp_context.get_layer_count()
+
+        if layer_count == 0:
+            print("✅ レイヤーなし - リセット不要")
+            return
+
+        print(f"🧹 UCUPaintクリーンアップ開始: {layer_count}個のレイヤーを削除")
+
+        # 全レイヤーをOperatorで削除（後ろから削除）
+        deleted_count = 0
+        while self._yp_context.get_layer_count() > 0:
+            # 最後のレイヤーをアクティブに
+            self._yp_context.set_acitve_layer_index(self._yp_context.get_layer_count() - 1)
+
+            # レイヤー削除Operatorを実行
+            result = bpy.ops.wm.y_remove_layer()
+
+            if result == {"FINISHED"}:
+                deleted_count += 1
+            else:
+                break
+
+        print(f"✅ UCUPaintクリーンアップ完了: {deleted_count}個のレイヤーを削除")
+
+        bpy.ops.outliner.orphans_purge(do_recursive=True)
+
+    def set_layer_opacity(
+        self,
+        opacity: float,
+        layer_index: int | None = None,
+    ) -> bool:
+        """レイヤーの不透明度を設定
+
+        Args:
+            opacity: 不透明度（0.0～1.0）
+            layer_index: 対象レイヤーのインデックス。Noneの場合はアクティブレイヤーを対象
 
         Returns:
-            dict: クリーンアップ結果
-                - cleaned_count: 削除したレイヤー数
-                - cleaned_images: 削除した画像名のリスト
-                - errors: エラーメッセージのリスト
+            bool: 成功した場合True
         """
-        self._ensure_yp()
 
-        try:
-            layer_count = len(self._yp.layers)
+        # 不透明度の検証
+        assert (0.0 <= opacity <= 1.0), "不透明度は0.0～1.0の範囲である必要があります"
 
-            if layer_count == 0:
-                print("✅ レイヤーなし - リセット不要")
-                return
+        # レイヤーインデックスの検証
+        if layer_index is not None:
+            if not (0 <= layer_index < self._yp_context.get_layer_count()):
+                raise ExternalAddonError(f"無効なレイヤーインデックス: {layer_index}")
+            target_index = layer_index
+        else:
+            target_index: int = self._yp_context.get_active_layer_index()
 
-            print(f"🧹 UCUPaintクリーンアップ開始: {layer_count}個のレイヤーを削除")
-
-            # 全レイヤーをOperatorで削除（後ろから削除）
-            deleted_count = 0
-            while len(self._yp.layers) > 0:
-                # 最後のレイヤーをアクティブに
-                self._yp.active_layer_index = len(self._yp.layers) - 1
-
-                # レイヤー削除Operatorを実行
-                try:
-                    result = bpy.ops.wm.y_remove_layer()
-
-                    if result == {"FINISHED"}:
-                        deleted_count += 1
-                        if deleted_count % 5 == 0:  # 進捗表示
-                            print(f"  削除中... [{deleted_count}/{layer_count}]")
-                    else:
-                        break
-                except Exception as e:
-                    break
-
-            print(f"✅ UCUPaintクリーンアップ完了: {deleted_count}個のレイヤーを削除")
-
-            # 孤立したデータブロック（画像など）もクリーンアップして完全な初期状態に戻す
-            try:
-                bpy.ops.outliner.orphans_purge(do_recursive=True)
-                print("🧽 Blender孤立データを削除")
-            except Exception as purge_error:
-                print(f"⚠️ 孤立データ削除に失敗: {purge_error}")
-
-        except Exception as e:
-            print(f"❌ UCUPaint完全リセットエラー: {str(e)}")
-            import traceback
-
-            traceback.print_exc()
-
-    def get_active_layer_index(self):
-        """現在のアクティブレイヤーインデックスを取得"""
-        self._ensure_yp()
-        return self._yp.active_layer_index
+        layer = self._yp_context.get_layer(target_index)
+        layer.intensity_value = opacity
+        print(f"✅ レイヤー不透明度を設定: インデックス={target_index}, 不透明度={opacity:.1%}")
+        return True
 
     def move_layer(
         self,
@@ -409,7 +360,6 @@ class UcupaintApi:
         Returns:
             bool: 成功した場合True
         """
-        self._ensure_yp()
 
         # パラメータ検証
         if direction not in ["UP", "DOWN"]:
@@ -423,43 +373,40 @@ class UcupaintApi:
             )
 
         # レイヤーインデックスの設定
-        if layer_index is not None:
-            if not (0 <= layer_index < len(self._yp.layers)):
+        if layer_index is None:
+            layer_index = self._yp_context.get_active_layer_index()
+        else:
+            if not (0 <= layer_index < self._yp_context.get_layer_count()):
                 raise ExternalAddonError(f"無効なレイヤーインデックス: {layer_index}")
-            self._yp.active_layer_index = layer_index
 
-        current_index = self._yp.active_layer_index
+        current_index = layer_index
 
         # 境界チェック（通常移動の場合のみ）
         if inout is None:
             if direction == "UP" and current_index <= 0:
                 print(f"⚠️ レイヤーは既に最上位です")
                 return False
-            elif direction == "DOWN" and current_index >= len(self._yp.layers) - 1:
+            elif direction == "DOWN" and current_index >= self._yp_context.get_layer_count() - 1:
                 print(f"⚠️ レイヤーは既に最下位です")
                 return False
 
-        try:
-            # オペレーターの選択と実行
-            if inout is None:
-                # 通常の移動
-                result = bpy.ops.wm.y_move_layer(direction=direction)
-                operation_desc = f"通常移動({direction})"
-            else:
-                # グループ内外移動
-                result = bpy.ops.wm.y_move_in_out_layer_group(direction=direction)
-                operation_desc = f"グループ{inout}移動({direction})"
+        # オペレーターの選択と実行
+        if inout is None:
+            # 通常の移動
+            result = bpy.ops.wm.y_move_layer(direction=direction)
+            operation_desc = f"通常移動({direction})"
+        else:
+            # グループ内外移動
+            result = bpy.ops.wm.y_move_in_out_layer_group(direction=direction)
+            operation_desc = f"グループ{inout}移動({direction})"
 
-            if result == {"FINISHED"}:
-                print(f"✅ レイヤー移動成功: {operation_desc}")
-                return True
-            else:
-                print(f"❌ レイヤー移動失敗: {operation_desc} - {result}")
-                return False
+        if result == {"FINISHED"}:
+            print(f"✅ レイヤー移動成功: {operation_desc}")
+            return True
+        else:
+            print(f"❌ レイヤー移動失敗: {operation_desc} - {result}")
+            return False
 
-        except Exception as e:
-            print(f"❌ レイヤー移動エラー: {operation_desc} - {str(e)}")
-            raise ExternalAddonError(f"レイヤー移動エラー: {str(e)}")
 
 # グローバルインスタンス
 _ucupaint_importer = None

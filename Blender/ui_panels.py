@@ -112,7 +112,7 @@ class VIEW3D_PT_layer_transfer(Panel):
 
 
 # UIクラスのリスト（登録用）
-ui_classes = [
+ui_classes: list[type] = [
     VIEW3D_PT_ucupaint_error,
     VIEW3D_PT_layer_transfer,
 ]

@@ -18,9 +18,6 @@ except ImportError:
     # テスト実行時は絶対インポート
     from layer_sync import LayerSyncError
 
-    class ExternalAddonError(Exception):
-        """外部アドオン関連のエラー"""
-        pass
 
 logger = logging.getLogger(__name__)
 

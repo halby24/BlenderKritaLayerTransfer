@@ -87,7 +87,7 @@ class AddonProperties(PropertyGroup):
 
 
 # 登録用のクラスリスト
-property_classes = [
+property_classes: list[type] = [
     ImageItem,
     RpcProperties,
     AddonProperties,

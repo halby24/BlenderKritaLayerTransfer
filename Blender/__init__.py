@@ -14,6 +14,7 @@
 import sys
 import os
 from pathlib import Path
+from typing import Any
 
 # .venv内のパッケージをパスに追加
 venv_site_packages = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
@@ -25,7 +26,7 @@ import bpy
 from .ui_panels import ui_classes
 from .properties import property_classes, AddonProperties
 from .operators import operator_classes
-bl_info = {
+bl_info: dict[str, Any] = {
     "name": "Blender Layer Transfer",
     "author": "HALBY",
     "version": (1, 0, 0),
