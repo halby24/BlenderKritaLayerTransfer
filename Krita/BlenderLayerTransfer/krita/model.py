@@ -1,7 +1,9 @@
 from dataclasses import dataclass
+from datetime import datetime
+import json
 import struct
 from typing import Type, TypeAlias, TypeVar, cast
-from constants import PLUGIN_NAME
+from .constants import PLUGIN_NAME
 from krita import Krita
 from PyKrita.krita import Document
 from PyQt5.QtCore import QByteArray
@@ -17,6 +19,7 @@ class Model:
     _PORT = "port"
     _TIMEOUT_PING = "timeout_ping"
     _TIMEOUT_PUSH_STRUCTURE = "timeout_push_structure"
+    _LAST_UPDATED = "last_updated"
 
     @property
     def directory(self) -> str | None:
@@ -57,6 +60,28 @@ class Model:
     @timeout_push_structure.setter
     def timeout_push_structure(self, timeout_push_structure: int):
         self._set_to_app(self._TIMEOUT_PUSH_STRUCTURE, timeout_push_structure)
+
+    @property
+    def last_updated(self) -> dict[str, datetime]:
+        data = self._get_from_doc(self._LAST_UPDATED, str)
+        if not data:
+            return {}
+
+        json_data = json.loads(data)
+        return {key: datetime.fromisoformat(value) for key, value in json_data.items()}
+
+    @last_updated.setter
+    def last_updated(self, last_updated: dict[str, datetime]):
+        json_data = {key: value.isoformat() for key, value in last_updated.items()}
+        self._set_to_doc(self._LAST_UPDATED, json.dumps(json_data))
+
+    def update_last_updated(self, layer_id: str, timestamp: datetime | None = None):
+        if timestamp is None:
+            timestamp = datetime.now()
+
+        current = self.last_updated
+        current[layer_id] = timestamp
+        self.last_updated = current
 
     @staticmethod
     def _app() -> Krita:

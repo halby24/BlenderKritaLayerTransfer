@@ -9,19 +9,18 @@ dependencies = [
     "grpcio>=1.75.1",
     "imath>=0.0.2",
     "openexr>=3.4.1",
+    "OpenImageIO>=2.5.0",
     "typing-extensions>=4.15.0",
     "websockets>=15.0.1",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "debugpy>=1.8.17",
     "grpcio-tools>=1.75.1",
     "mypy-protobuf>=3.6.0",
     "pyqt5-stubs>=5.15.6.0",
     "pytest>=8.4.2",
-    "pyqt5>=5.15.11",
-    "pyqt5-qt5>=5.15.2",
-    "pyst5-sip>=12.17.1"
 ]
 
 [tool.pytest.ini_options]

@@ -13,15 +13,6 @@ class GRPCErrorFormatter:
 
     @staticmethod
     def format(error: GRPCError, context: Dict[str, Any]) -> str:
-        """gRPCエラーをフォーマット
-
-        Args:
-            error: gRPCエラーオブジェクト
-            context: エラーコンテキスト(host, port, timeout, operation_name等)
-
-        Returns:
-            ユーザー向けエラーメッセージ(日本語)
-        """
         templates = {
             Status.DEADLINE_EXCEEDED: "処理がタイムアウトしました（{timeout}秒超過）",
             Status.UNAVAILABLE: "Blenderサーバーに接続できません ({host}:{port})",

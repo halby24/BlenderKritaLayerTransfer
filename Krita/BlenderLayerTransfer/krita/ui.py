@@ -2,7 +2,9 @@ from typing import TypeVar
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from krita import *
-from view_model import Property, ViewModel
+from .view_model import Property, ViewModel
+from .action import Action
+
 
 T = TypeVar('T')
 
@@ -11,11 +13,11 @@ class BLTDocker(DockWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Blender Layer Transfer")
-        self.view_model = ViewModel()
-        self.setup_ui()
+        self._view_model = ViewModel()
+        self._action = Action(self._view_model, self._view_model.add_log)
+        self._setup_ui()
 
-    def setup_ui(self):
-        """UIを設定"""
+    def _setup_ui(self):
         main_widget = QWidget(self)
         self.setWidget(main_widget)
 
@@ -27,16 +29,17 @@ class BLTDocker(DockWidget):
 
         # ホスト設定
         connection_layout.addWidget(QLabel("ホスト:"), 0, 0)
-        self.host_edit = QLineEdit("localhost")
-        self.bind(self.host_edit, self.view_model.host)
+        self.host_edit = QLineEdit()
+        self.bind(self.host_edit, self._view_model.host)
+        self.host_edit.setText("localhost")
         connection_layout.addWidget(self.host_edit, 0, 1)
 
         # ポート設定
         connection_layout.addWidget(QLabel("ポート:"), 1, 0)
         self.port_spinbox = QSpinBox()
+        self.bind(self.port_spinbox, self._view_model.port)
         self.port_spinbox.setRange(1024, 65535)
         self.port_spinbox.setValue(50051)
-        self.bind(self.port_spinbox, self.view_model.port)
         connection_layout.addWidget(self.port_spinbox, 1, 1)
 
         connection_group.setLayout(connection_layout)
@@ -53,7 +56,7 @@ class BLTDocker(DockWidget):
         # ディレクトリ入力とフォルダ選択ボタンを横に配置
         dir_layout = QHBoxLayout()
         self.dir_edit = QLineEdit()
-        self.bind(self.dir_edit, self.view_model.directory)
+        self.bind(self.dir_edit, self._view_model.directory)
         dir_layout.addWidget(self.dir_edit)
 
         self.browse_button = QPushButton("...")
@@ -71,7 +74,7 @@ class BLTDocker(DockWidget):
         ping_layout = QVBoxLayout()
 
         self.ping_button = QPushButton("接続確認")
-        self.ping_button.clicked.connect(self.operations.action_ping)
+        self.ping_button.clicked.connect(self._action.action_ping)
         ping_layout.addWidget(self.ping_button)
 
         ping_group.setLayout(ping_layout)
@@ -83,12 +86,12 @@ class BLTDocker(DockWidget):
 
         # レイヤー構造送信ボタン
         self.push_structure_button = QPushButton("Blenderにレイヤー構造を送信")
-        self.push_structure_button.clicked.connect(self.operations.action_send_images)
+        self.push_structure_button.clicked.connect(self._action.action_send_images)
         transfer_layout.addWidget(self.push_structure_button)
 
         # 画像読み込みボタン
         self.load_images_button = QPushButton("Blenderから画像を読み込み")
-        self.load_images_button.clicked.connect(self.operations.action_load_images)
+        self.load_images_button.clicked.connect(self._action.action_load_images)
         transfer_layout.addWidget(self.load_images_button)
 
         transfer_group.setLayout(transfer_layout)
@@ -101,17 +104,17 @@ class BLTDocker(DockWidget):
         # Pingタイムアウト
         timeout_layout.addWidget(QLabel("接続確認タイムアウト (秒):"), 0, 0)
         self.timeout_ping_spinbox = QSpinBox()
+        self.bind(self.timeout_ping_spinbox, self._view_model.timeout_ping)
         self.timeout_ping_spinbox.setRange(1, 1000)
         self.timeout_ping_spinbox.setValue(3)
-        self.bind(self.timeout_ping_spinbox, self.view_model.timeout_ping)
         timeout_layout.addWidget(self.timeout_ping_spinbox, 0, 1)
 
         # PushStructureタイムアウト
         timeout_layout.addWidget(QLabel("レイヤー送信タイムアウト (秒):"), 1, 0)
         self.timeout_push_structure_spinbox = QSpinBox()
+        self.bind(self.timeout_push_structure_spinbox, self._view_model.timeout_push_structure)
         self.timeout_push_structure_spinbox.setRange(1, 1000)
         self.timeout_push_structure_spinbox.setValue(10)
-        self.bind(self.timeout_push_structure_spinbox, self.view_model.timeout_push_structure)
         timeout_layout.addWidget(self.timeout_push_structure_spinbox, 1, 1)
 
         timeout_group.setLayout(timeout_layout)
@@ -122,6 +125,7 @@ class BLTDocker(DockWidget):
         log_layout = QVBoxLayout()
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
+        self.bind(self.log_text, self._view_model.log)
         log_layout.addWidget(self.log_text)
         log_group.setLayout(log_layout)
         layout.addWidget(log_group)
@@ -129,14 +133,17 @@ class BLTDocker(DockWidget):
         layout.addStretch()
 
     @staticmethod
-    def bind(widget: QSpinBox | QLineEdit,
+    def bind(widget: QSpinBox | QLineEdit | QTextEdit,
              prop: Property[T]):
         if isinstance(widget, QSpinBox):
             widget.valueChanged.connect(prop.setValue)
             prop.valueChanged.connect(widget.setValue)
-        else:
-            widget.textEdited.connect(prop.setValue)
+        elif isinstance(widget, QLineEdit):
+            widget.textChanged.connect(prop.setValue)
             prop.valueChanged.connect(widget.setText)
+        else:
+            prop.valueChanged.connect(widget.setText)
+
 
     def browse_directory(self):
         """フォルダ選択ダイアログを開く"""
@@ -154,5 +161,4 @@ class BLTDocker(DockWidget):
         pass
 
     def closeEvent(self, event: QCloseEvent):
-        """ウィジェット終了時の処理"""
         super().closeEvent(event)

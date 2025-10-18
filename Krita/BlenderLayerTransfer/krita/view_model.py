@@ -1,7 +1,6 @@
 from typing import TypeVar, Generic
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtProperty
-from action import Action
-from model import Model
+from .model import Model
 from krita import Krita
 
 T = TypeVar('T')
@@ -24,6 +23,7 @@ class Property(QObject, Generic[T]):
     value = pyqtProperty(object, fget=getValue, fset=setValue, notify=valueChanged)
 
 class ViewModel:
+    """UIに紐づくプロパティを管理するクラス"""
     host: Property[str] = Property("")
     port: Property[int] = Property(0)
     directory: Property[str] = Property("")
@@ -32,11 +32,10 @@ class ViewModel:
     log: Property[str] = Property("")
 
     def __init__(self):
-        self._model = Model()
-        self._load_from_app()
-        self._setup_signal()
         self._setup_notifier()
-        self._action = Action(self, self.add_log)
+        self._model = Model()
+        self._setup_signal()
+        self._load_from_app()
 
     def add_log(self, message: str, level: str = "INFO"):
         from datetime import datetime
@@ -50,7 +49,7 @@ class ViewModel:
             "ERROR": "red"
         }.get(level, "white")
 
-        formatted_msg = f'<span style="color: {color}">[{timestamp}] [{level}] {message}</span>'
+        formatted_msg = f'<span style="color: {color}">[{timestamp}] [{level}] {message}</span><br>'
         self.log.setValue(self.log.getValue() + formatted_msg)
 
     def clear_log(self):

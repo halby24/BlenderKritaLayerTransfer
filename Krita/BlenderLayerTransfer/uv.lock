@@ -55,12 +55,14 @@ dependencies = [
     { name = "grpcio" },
     { name = "imath" },
     { name = "openexr" },
+    { name = "openimageio" },
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
 
 [package.optional-dependencies]
 dev = [
+    { name = "debugpy" },
     { name = "grpcio-tools" },
     { name = "mypy-protobuf" },
     { name = "pyqt5-stubs" },
@@ -70,11 +72,13 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "betterproto", extras = ["compiler"], specifier = ">=2.0.0b7" },
+    { name = "debugpy", marker = "extra == 'dev'", specifier = ">=1.8.17" },
     { name = "grpcio", specifier = ">=1.75.1" },
     { name = "grpcio-tools", marker = "extra == 'dev'", specifier = ">=1.75.1" },
     { name = "imath", specifier = ">=0.0.2" },
     { name = "mypy-protobuf", marker = "extra == 'dev'", specifier = ">=3.6.0" },
     { name = "openexr", specifier = ">=3.4.1" },
+    { name = "openimageio", specifier = ">=2.5.0" },
     { name = "pyqt5-stubs", marker = "extra == 'dev'", specifier = ">=5.15.6.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4.2" },
     { name = "typing-extensions", specifier = ">=4.15.0" },
@@ -101,6 +105,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d8/53/6f443c9a4a8358a93a6792e2acffb9d9d5cb0a5cfd8802644b7b1c9a02e4/colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44", size = 27697, upload-time = "2022-10-25T02:36:22.414Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6", size = 25335, upload-time = "2022-10-25T02:36:20.889Z" },
+]
+
+[[package]]
+name = "debugpy"
+version = "1.8.17"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/ad/71e708ff4ca377c4230530d6a7aa7992592648c122a2cd2b321cf8b35a76/debugpy-1.8.17.tar.gz", hash = "sha256:fd723b47a8c08892b1a16b2c6239a8b96637c62a59b94bb5dab4bac592a58a8e", size = 1644129, upload-time = "2025-09-17T16:33:20.633Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/38/36/b57c6e818d909f6e59c0182252921cf435e0951126a97e11de37e72ab5e1/debugpy-1.8.17-cp310-cp310-macosx_15_0_x86_64.whl", hash = "sha256:c41d2ce8bbaddcc0009cc73f65318eedfa3dbc88a8298081deb05389f1ab5542", size = 2098021, upload-time = "2025-09-17T16:33:22.556Z" },
+    { url = "https://files.pythonhosted.org/packages/be/01/0363c7efdd1e9febd090bb13cee4fb1057215b157b2979a4ca5ccb678217/debugpy-1.8.17-cp310-cp310-manylinux_2_34_x86_64.whl", hash = "sha256:1440fd514e1b815edd5861ca394786f90eb24960eb26d6f7200994333b1d79e3", size = 3087399, upload-time = "2025-09-17T16:33:24.292Z" },
+    { url = "https://files.pythonhosted.org/packages/79/bc/4a984729674aa9a84856650438b9665f9a1d5a748804ac6f37932ce0d4aa/debugpy-1.8.17-cp310-cp310-win32.whl", hash = "sha256:3a32c0af575749083d7492dc79f6ab69f21b2d2ad4cd977a958a07d5865316e4", size = 5230292, upload-time = "2025-09-17T16:33:26.137Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/19/2b9b3092d0cf81a5aa10c86271999453030af354d1a5a7d6e34c574515d7/debugpy-1.8.17-cp310-cp310-win_amd64.whl", hash = "sha256:a3aad0537cf4d9c1996434be68c6c9a6d233ac6f76c2a482c7803295b4e4f99a", size = 5261885, upload-time = "2025-09-17T16:33:27.592Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/d0/89247ec250369fc76db477720a26b2fce7ba079ff1380e4ab4529d2fe233/debugpy-1.8.17-py2.py3-none-any.whl", hash = "sha256:60c7dca6571efe660ccb7a9508d73ca14b8796c4ed484c2002abba714226cfef", size = 5283210, upload-time = "2025-09-17T16:34:25.835Z" },
 ]
 
 [[package]]
@@ -352,6 +369,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/7e/b2/9621b18242890968726ad3de1260f5e30f9e887b841d51d65b4e417bd8d2/openexr-3.4.1-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:62a0b544bf533b9ca97633c5afb3bf705db1d9f4be91c9cd43780fce05c0dcd2", size = 2261435, upload-time = "2025-10-08T20:21:40.466Z" },
     { url = "https://files.pythonhosted.org/packages/04/2d/205fb56e4e3660db3058c7fb0019da4a1c15a123ae4b8691923e8030e634/openexr-3.4.1-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:8d4304dfd0a119d7babfb4477a399014ecff378b317dd0bd4c2a23a39fc2ad03", size = 2441448, upload-time = "2025-10-08T20:21:41.901Z" },
     { url = "https://files.pythonhosted.org/packages/c8/99/ae72ccf82ef042517e9f0b3074eb8812d8222fcf49db7625a8c119a51245/openexr-3.4.1-cp310-cp310-win_amd64.whl", hash = "sha256:4ec6f282ccdac844b93fc9fa7da8dfb6b0af1598538b6896c678d2a34cd06ccb", size = 840767, upload-time = "2025-10-08T20:21:44.109Z" },
+]
+
+[[package]]
+name = "openimageio"
+version = "3.0.11.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/b8/b890c1beac597f44e4958613e8b66c541b5e75dcc10f60ee1223297c16dd/openimageio-3.0.11.0.tar.gz", hash = "sha256:c7b26b9503e2ed88a94b27d10b448c0ae530ccd1fd2cf9ffc3eaed0ad90f12ef", size = 6478084, upload-time = "2025-10-01T23:18:40.671Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d3/82/bc980e0d726c15d066bd3b9a61de1fca2e09f6a286e434d61d78eb25d8f3/openimageio-3.0.11.0-cp310-cp310-macosx_10_15_x86_64.whl", hash = "sha256:4a8ac1868e99dd1ec38de14952a083a90b1c9528394f985e32b6c0c9a914a80e", size = 6623053, upload-time = "2025-10-01T23:17:46.049Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/d8/f071d3f638c6a901801b254c87c8e95569cb5775d6c3478f820abb24e0be/openimageio-3.0.11.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:1b3652faf10f0c16d5e1859cdd079de793b2be13ea9504cfa2f462e22b2a99ad", size = 6197978, upload-time = "2025-10-01T23:17:47.886Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/25/c7aaad10adde901edc01869d17ec6ce12ac01b7f61e9d47861c7d3536eb3/openimageio-3.0.11.0-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:da4d26842451ce17118546de4a3f3bc4fcd483d7b2a4becfd214e545b37f9195", size = 6429692, upload-time = "2025-10-01T23:17:49.846Z" },
+    { url = "https://files.pythonhosted.org/packages/97/95/3739908642f9bf9f81f400a2086c3b935d858444df88fc45978fca0307f4/openimageio-3.0.11.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:a7560f3711ac0e9aacd9149e5894b8e7b7da073ce3f2621a410c386322227c04", size = 6637138, upload-time = "2025-10-01T23:17:51.698Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/82/8d4be3cffbb0d40f98673171de2d33f474f7c71242b83e07c5dc0a0f30be/openimageio-3.0.11.0-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7315fa0091a36a7ab2fa284c4f76922b9fed41f6a5612a5c301c6483b12fd771", size = 6460339, upload-time = "2025-10-01T23:17:53.481Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/a9/5a63ce942b55ec4bb0ecc7ab7e6383bb4b008acfa6722d90a7acadf750b4/openimageio-3.0.11.0-cp310-cp310-win_amd64.whl", hash = "sha256:9164e414f67112313427b2c3f9bfdc974a053561c233328945f6544c1db1d609", size = 7093692, upload-time = "2025-10-01T23:17:55.144Z" },
 ]
 
 [[package]]

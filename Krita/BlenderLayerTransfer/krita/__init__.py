@@ -1,7 +1,7 @@
 import sys
 import os
 from pathlib import Path
-from constants import PLUGIN_NAME
+from .constants import PLUGIN_NAME
 
 # .venv内のパッケージをパスに追加
 venv_site_packages = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
@@ -11,7 +11,6 @@ if venv_site_packages.exists() and str(venv_site_packages) not in sys.path:
 
 from typing import Optional
 from .ui import BLTDocker
-from .context import ctx
 from krita import *
 from PyKrita.krita import *
 from PyQt5.QtCore import *

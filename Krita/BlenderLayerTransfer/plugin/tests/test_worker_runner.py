@@ -32,7 +32,6 @@ worker_runner = load_module_from_path(
 import asyncio
 import pytest
 import time
-from typing import Any
 from grpclib.exceptions import GRPCError
 from grpclib.const import Status
 

@@ -75,7 +75,7 @@ Managed by `/kiro:steering` command. Updates here reflect command changes.
 - **Conditional**: Loaded for specific file patterns (e.g., "*.test.js")
 - **Manual**: Reference with `@filename.md` syntax
 
-
-python実行にはuvを使う
-
-C:\Users\halby\AppData\Roaming\Blender Foundation\Blender\4.5\extensions\vscode_development\はプラグインがコピーされるディレクトリなのでこのパスはプロジェクトディレクトリ内のBlenderフォルダに読み替える
+### Python関係の各種注意点
+- python実行にはuvを使う
+- C:\Users\halby\AppData\Roaming\Blender Foundation\Blender\4.5\extensions\vscode_development\はプラグインがコピーされるディレクトリなのでこのパスはプロジェクトディレクトリ内のBlenderフォルダに読み替える
+- テスト実行時は`pytest 対象のモジュール.py::テストクラス`で実行する
