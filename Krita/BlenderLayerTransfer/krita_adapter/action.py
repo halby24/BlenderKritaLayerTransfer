@@ -176,6 +176,7 @@ class Action:
             return
 
         self._import_layers_from_files(doc, exr_files)
+        doc.refreshProjection()
 
     def _run_rpc(self, coro: Coroutine[Any, Any, T], name: str, host: str, port: int, timeout: float):
         try:

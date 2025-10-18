@@ -106,7 +106,6 @@ def create_layers(context: Context, layers: list[Layer], directory: str) -> None
         FileNotFoundError: 画像ファイル不在時
         ValueError: 無効なファイルパス時
     """
-    # Ucupaint有効化チェック（エラー時は即座にraise）
     _check_ucupaint_enabled()
 
     ucupaint_api = UcupaintApi()
@@ -116,14 +115,13 @@ def create_layers(context: Context, layers: list[Layer], directory: str) -> None
     expected_depth = 0
 
     for layer in layers:
-        # エラー時は即座にraiseするため、try-exceptは削除
         if layer.layer_type == LayerType.GROUP:
-            _create_group_layer(ucupaint_api, layer.name)
+            _create_group_layer(ucupaint_api, layer)
             expected_depth += 1
-            print(f"✅ グループレイヤー '{layer.name}' 作成成功")
+            print(f"✅ グループレイヤー '{layer.name}' 作成成功, blend_mode={layer.blend_mode.name}")
         elif layer.layer_type == LayerType.PAINT:
             _ = _create_paint_layer(ucupaint_api, context, layer, directory)
-            print(f"✅ レイヤー '{layer.name}' 作成成功")
+            print(f"✅ レイヤー '{layer.name}' 作成成功, blend_mode={layer.blend_mode.name}")
 
         if layer.depth < expected_depth:
             ucupaint_api.move_layer(direction="UP", inout="OUT")
@@ -179,10 +177,12 @@ def _map_blend_mode(painter_blend_mode: BlendMode) -> str:
 
     return ucupaint_mode
 
-def _create_group_layer(ucupaint_api: UcupaintApi, layer_name: str):
+def _create_group_layer(ucupaint_api: UcupaintApi, layer: Layer):
     """Group Layerを作成"""
+    ucupaint_blend_mode = _map_blend_mode(layer.blend_mode)
     return ucupaint_api.add_layer_group(
-        name=layer_name,
+        name=layer.name,
+        blend_mode=ucupaint_blend_mode,
     )
 
 def _create_paint_layer(

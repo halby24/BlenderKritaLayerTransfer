@@ -54,8 +54,10 @@ class BlenderService(BlenderBase):
 
         # メインスレッドでレイヤー作成処理を実行
         def create_layers_task():
+            current_mode = bpy.context.mode
             bpy.ops.object.mode_set(mode="OBJECT")
             layer_sync.create_layers(bpy.context, flattened_layers, directory)
+            bpy.ops.object.mode_set(mode=current_mode)
 
         # ディスパッチャーを作成してタスク実行（タイムアウト適用）
         dispatcher = MainThreadDispatcher(create_layers_task)
