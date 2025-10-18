@@ -6,7 +6,9 @@ import os
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 import numpy as np
+from numpy.typing import NDArray
 import OpenImageIO as oiio
 
 
@@ -48,34 +50,18 @@ class ImageIO:
         directory = os.path.dirname(file_path)
         assert not directory or os.path.exists(directory), f"ディレクトリが存在しません: {directory}"
 
-        # color_depthが有効な値であることを確認
-        normalized = ImageIO._DEPTH_ALIASES.get(color_depth.upper().replace(" ", "").replace("-", ""))
-        assert normalized is not None, f"無効なcolor_depthです: {color_depth}"
-        assert isinstance(normalized, ColorDepth), f"正規化後の値がColorDepthではありません: {normalized}"
-
-        if normalized == ColorDepth.U8:
-            arr = np.frombuffer(pixel_bytes, dtype=np.uint8).reshape(height, width, 4)
-        elif normalized == ColorDepth.U16:
-            arr = np.frombuffer(pixel_bytes, dtype=np.uint16).reshape(height, width, 4)
-        elif normalized == ColorDepth.F16:
-            arr = np.frombuffer(pixel_bytes, dtype=np.float16).reshape(height, width, 4)
-        else:
-            arr = np.frombuffer(pixel_bytes, dtype=np.float32).reshape(height, width, 4)
-
-        bgra = arr.astype(np.float16, copy=False)
-        if normalized in (ColorDepth.U8, ColorDepth.U16):
-            bgra /= 255.0
-        rgba = bgra[..., [2, 1, 0, 3]].copy()  # メモリ連続性を保証
-
-        spec = oiio.ImageSpec(width, height, 4, oiio.HALF)
-        img = oiio.ImageBuf(spec)
-        img.set_pixels(oiio.ROI.All, rgba)
+        # BGRA->RGBA, halfに変換
+        oiio_type, np_type = ImageIO._color_depth_to_types(color_depth)
+        arr = np.frombuffer(pixel_bytes, dtype=np_type).reshape((height, width, 4))
+        img = oiio.ImageBuf(oiio.ImageSpec(width, height, 4, oiio_type))
+        img.set_pixels(oiio.ROI.All, arr)
+        img = oiio.ImageBufAlgo.channels(img, (2, 1, 0, 3), newchannelnames=("R", "G", "B", "A"))
+        img = oiio.ImageBufAlgo.copy(img, convert=oiio.HALF)
 
         # Kritaのカラープロファイルに基づいてソースカラースペースを決定
         source_space = ImageIO._resolve_doc_space(color_profile, prefer_linear=False)
-        img = oiio.ImageBufAlgo.colorconvert(img, source_space, ImageIO.LINEAR_REC709)
+        img = oiio.ImageBufAlgo.colorconvert(img, source_space, ImageIO.LINEAR_REC709, unpremult=False)
 
-        # ImageBufを使ってEXRを書き出し
         img.write(file_path)
         return True
 
@@ -84,52 +70,35 @@ class ImageIO:
         file_path: str,
         target_color_depth: str,
         color_profile: str,
-    ) -> bytes | None:
+    ) -> bytes:
         # ファイルの存在確認
         assert os.path.exists(file_path), f"ファイルが存在しません"
-
-        # target_color_depthが有効な値であることを確認
-        normalized = ImageIO._DEPTH_ALIASES.get(target_color_depth.upper().replace(" ", "").replace("-", ""))
-        assert normalized is not None, f"無効なcolor_depthです: {target_color_depth}"
-        assert isinstance(normalized, ColorDepth), f"正規化後の値がColorDepthではありません: {normalized}"
+        oiio_type, _ = ImageIO._color_depth_to_types(target_color_depth)
 
         # EXRファイルを読み込み (Linear Rec.709)
         inp = oiio.ImageInput.open(file_path)
         if not inp:
             raise RuntimeError("OpenImageIOでファイルを開けませんでした")
-
         try:
-            spec = inp.spec()
-            width, height = spec.width, spec.height
             img = oiio.ImageBuf(file_path)
         finally:
             inp.close()
 
-        # Linear Rec.709 → Kritaのカラースペースに変換
+        # RGBA->BGRA, halfに変換
         target_space = ImageIO._resolve_doc_space(color_profile, prefer_linear=False)
-        img = oiio.ImageBufAlgo.colorconvert(img, ImageIO.LINEAR_REC709, target_space)
+        img = oiio.ImageBufAlgo.colorconvert(img, ImageIO.LINEAR_REC709, target_space, unpremult=False)
+        img = oiio.ImageBufAlgo.channels(img, (2, 1, 0, 3), newchannelnames=("B", "G", "R", "A"))
 
-        # RGBAデータを取得
-        rgba = img.get_pixels(oiio.HALF)
-        rgba = np.array(rgba, dtype=np.float32).reshape(height, width, 4)
+        np_array = img.get_pixels(oiio_type)
+        assert np_array is not None, "np_arrayがNoneです"
+        return np_array.tobytes()
 
-        # RGBA → BGRA変換
-        bgra = rgba[..., [2, 1, 0, 3]]
-
-        # ビット深度に応じて変換
-        if normalized in (ColorDepth.U8, ColorDepth.U16):
-            bgra = np.clip(bgra * 255.0, 0, 255)
-
-        if normalized == ColorDepth.U8:
-            bgra = bgra.astype(np.uint8)
-        elif normalized == ColorDepth.U16:
-            bgra = bgra.astype(np.uint16)
-        elif normalized == ColorDepth.F16:
-            bgra = bgra.astype(np.float16)
-        else:
-            bgra = bgra.astype(np.float32)
-
-        return bgra.tobytes()
+    @staticmethod
+    def _get_rgb_roi():
+        rgb_roi = oiio.ROI()
+        rgb_roi.chbegin = 0
+        rgb_roi.chend = 2
+        return rgb_roi
 
     @staticmethod
     def _resolve_doc_space(color_profile: str, prefer_linear: bool) -> str:
@@ -151,6 +120,22 @@ class ImageIO:
         if "709" in profile:
             return ImageIO.LINEAR_REC709 if prefer_linear else "sRGB"
         return ImageIO.LINEAR_REC709 if prefer_linear else "sRGB"
+
+    @staticmethod
+    def _color_depth_to_types(color_depth_str: str):
+        # target_color_depthが有効な値であることを確認
+        depth = ImageIO._DEPTH_ALIASES.get(color_depth_str.upper().replace(" ", "").replace("-", ""))
+        assert depth is not None, f"無効なcolor_depthです: {color_depth_str}"
+        assert isinstance(depth, ColorDepth), f"正規化後の値がColorDepthではありません: {depth}"
+
+        if depth == ColorDepth.U8:
+            return (oiio.UINT8, np.uint8)
+        elif depth == ColorDepth.U16:
+            return (oiio.UINT16, np.uint16)
+        elif depth == ColorDepth.F16:
+            return (oiio.HALF, np.float16)
+        else:
+            return (oiio.FLOAT, np.float32)
 
     @classmethod
     @lru_cache(maxsize=1)

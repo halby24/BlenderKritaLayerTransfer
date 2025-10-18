@@ -3,8 +3,8 @@
 
 """WorkerRunnerのユニットテスト"""
 
-from error_formatter import GRPCErrorFormatter
-from worker_runner import WorkerRunner
+from integration_services.error_formatter import GRPCErrorFormatter
+from integration_services.worker_runner import WorkerRunner
 import asyncio
 import pytest
 import time

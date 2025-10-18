@@ -7,9 +7,10 @@ import os
 import tempfile
 import subprocess
 import numpy as np
+from numpy.typing import NDArray
 import pytest
 import OpenImageIO as oiio
-from image_io import ImageIO
+from integration_services.image_io import ImageIO
 
 
 class TestImageIO:
@@ -34,47 +35,32 @@ class TestImageIO:
             "magick",
             "-size", f"{width}x{height}",
             "gradient:red-blue",
-            "-alpha", "on",
+            "-alpha", "set",
+            "-channel", "A",
+            "-evaluate", "set", "100%",
             "-colorspace", "sRGB",
             png_path
         ]
 
         result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            pytest.skip(f"ImageMagickが利用できません: {result.stderr}")
+        assert result.returncode == 0, f"ImageMagickエラー: {result.stderr}"
 
         return png_path
 
-    def read_png_pixels(self, png_path: str) -> np.ndarray:
-        """PNGファイルからピクセルデータを読み込む (BGRA U8)"""
+    def read_png_pixels(self, png_path: str) -> NDArray[np.uint8]:
+        """PNGファイルからピクセルデータを読み込む"""
         img = oiio.ImageBuf(png_path)
         spec = img.spec()
         width, height = spec.width, spec.height
         nchannels = spec.nchannels
 
-        # アルファチャンネルがない場合は追加
-        if nchannels == 3:
-            # RGB → RGBA変換 (アルファは1.0で埋める)
-            rgba_img = oiio.ImageBufAlgo.channels(img, (0, 1, 2, -1), ("R", "G", "B", "A"))
-            # アルファチャンネルを1.0で埋める
-            rgba_img = oiio.ImageBufAlgo.channel_append(img, oiio.ImageBuf(oiio.ImageSpec(width, height, 1, oiio.UINT8)))
-            # 手動でアルファチャンネルを1で埋める
-            alpha_data = np.full((height, width, 1), 255, dtype=np.uint8)
-            rgb_data = img.get_pixels(oiio.UINT8)
-            rgb_data = np.array(rgb_data, dtype=np.uint8).reshape(height, width, 3)
-            rgba_data = np.concatenate([rgb_data, alpha_data], axis=2)
-            rgba_spec = oiio.ImageSpec(width, height, 4, oiio.UINT8)
-            rgba_img = oiio.ImageBuf(rgba_spec)
-            rgba_img.set_pixels(oiio.ROI.All, rgba_data)
-            img = rgba_img
+        assert nchannels == 4, "RGBA画像でない"
 
         # RGBAで読み込み
         rgba = img.get_pixels(oiio.UINT8)
         rgba = np.array(rgba, dtype=np.uint8).reshape(height, width, 4)
 
-        # RGBA → BGRA変換
-        bgra = rgba[..., [2, 1, 0, 3]]
-        return bgra
+        return rgba
 
     def test_png_to_exr_to_png_roundtrip_srgb_u8(self):
         """PNG→EXR→PNG変換でsRGB U8データが保持される"""

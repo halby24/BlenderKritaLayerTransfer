@@ -128,6 +128,12 @@ class BLTDocker(DockWidget):
         self.log_text.setReadOnly(True)
         self.bind(self.log_text, self._view_model.log)
         log_layout.addWidget(self.log_text)
+
+        # ログクリアボタン
+        self.clear_log_button = QPushButton("ログをクリア")
+        self.clear_log_button.clicked.connect(self._view_model.clear_log)
+        log_layout.addWidget(self.clear_log_button)
+
         log_group.setLayout(log_layout)
         layout.addWidget(log_group)
 
