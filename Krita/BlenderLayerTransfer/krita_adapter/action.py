@@ -4,20 +4,21 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Coroutine, List, Tuple, Callable, Dict, TypeVar
-from grpclib import GRPCError
 from typing_extensions import TypeVarTuple
 import asyncio
 from .doc import Doc
-from ..plugin.fs import create_dir, get_modified_time
+from ..integration_services.fs import create_dir, get_modified_time
 from .model import Model
 from .view_model import ViewModel
-from ..plugin.rpc_client import BlenderRPCClient
-from ..gen.layer_transfer import LayerNode, PingRequest, PushStructureRequest
+from ..integration_services.rpc_client import BlenderRPCClient
+from ..gen.layer_transfer import LayerNode, PingRequest, PushStructureRequest, SaveAllImagesRequest
 from .layer import LayerManager
-from ..plugin.worker_runner import WorkerRunner
-from ..plugin.error_formatter import GRPCErrorFormatter
-from ..plugin.image_io import ImageIO
+from ..integration_services.worker_runner import WorkerRunner
+from ..integration_services.error_formatter import GRPCErrorFormatter
+from ..integration_services.image_io import ImageIO
+from grpclib import GRPCError
 from krita import Document
+from returns.result import Failure
 
 
 T = TypeVar("T")
@@ -102,8 +103,8 @@ class Action:
         self._log(f"{len(layers)}個の画像レイヤー/マスクをエクスポート中...", "INFO")
 
         # ディレクトリが存在しない場合は作成
-        if not create_dir(directory):
-            self._log(f"ディレクトリ作成失敗: {directory}", "ERROR")
+        if isinstance(result := create_dir(directory), Failure):
+            self._log(f"ディレクトリ作成失敗: {result}", "ERROR")
             return
 
         last_exports: dict[str, datetime] = {}
@@ -278,7 +279,6 @@ class Action:
         return response.success
 
     async def _rpc_save_all_images(self, timeout: float):
-        from .gen.layer_transfer import SaveAllImagesRequest
         client = self._get_client()
         response = await asyncio.wait_for(
             client.save_all_images(SaveAllImagesRequest()), timeout=timeout

@@ -10,6 +10,7 @@ dependencies = [
     "imath>=0.0.2",
     "openexr>=3.4.1",
     "OpenImageIO>=2.5.0",
+    "returns>=0.26.0",
     "typing-extensions>=4.15.0",
     "websockets>=15.0.1",
 ]

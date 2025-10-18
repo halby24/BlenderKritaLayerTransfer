@@ -4,7 +4,7 @@ from pathlib import Path
 from .constants import PLUGIN_NAME
 
 # .venv内のパッケージをパスに追加
-venv_site_packages = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
+venv_site_packages = Path(os.path.dirname(__file__)) / ".." / ".venv" / "Lib" / "site-packages"
 print(venv_site_packages)
 if venv_site_packages.exists() and str(venv_site_packages) not in sys.path:
     sys.path.insert(0, str(venv_site_packages))
@@ -27,11 +27,11 @@ class BLTExtension(Extension):
         pass
 
 
-# そして拡張機能を Krita の拡張機能一覧に追加します:
-Krita.instance().addExtension(BLTExtension(Krita.instance()))
+def main():
+    Krita.instance().addExtension(BLTExtension(Krita.instance()))
 
-Krita.instance().addDockWidgetFactory(
-    DockWidgetFactory(
-        PLUGIN_NAME, DockWidgetFactoryBase.DockPosition.DockRight, BLTDocker
+    Krita.instance().addDockWidgetFactory(
+        DockWidgetFactory(
+            PLUGIN_NAME, DockWidgetFactoryBase.DockPosition.DockRight, BLTDocker
+        )
     )
-)

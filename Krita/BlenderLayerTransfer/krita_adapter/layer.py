@@ -16,7 +16,6 @@ class LayerManager:
         self._logger: Callable[[str], None] = logger or print
 
     def _log(self, message: str):
-        """ログメッセージを出力"""
         self._logger(message)
 
     def get_selected_layer(self) -> Node | None:
@@ -27,8 +26,18 @@ class LayerManager:
 
     def collect_layers(self, node: Node) -> list[LayerNode]:
         """ノードを再帰的に収集してLayerTree構造を作成"""
+        layer_nodes = self._collect_layers_recursive(node)
+
+        # 収集完了後にログ出力
+        self._log("レイヤー構造:")
+        for layer in layer_nodes:
+            self._log_layer_tree(layer, indent=0)
+
+        return layer_nodes
+
+    def _collect_layers_recursive(self, node: Node) -> list[LayerNode]:
+        """ノードを再帰的に収集する内部メソッド"""
         children = node.childNodes()
-        self._log(f"  Checking node: {node.name()}, has {len(children)} children")
 
         layer_nodes: list[LayerNode] = []
         for child in children:
@@ -36,13 +45,10 @@ class LayerManager:
             if self._is_mask(child):
                 continue
 
-            self._log(f"    Found child: {child.name()} (type: {child_type})")
-
             # 子レイヤーを再帰的に収集
             child_layers: list[LayerNode] = []
             if child_type == "grouplayer":
-                self._log(f"    Entering group: {child.name()}")
-                child_layers = self.collect_layers(child)
+                child_layers = self._collect_layers_recursive(child)
 
             layer_node = LayerNode(
                 id=child.uniqueId().toString(),
@@ -55,11 +61,21 @@ class LayerManager:
                 mask=self._get_layer_mask(child),
             )
             layer_nodes.append(layer_node)
-            self._log(
-                f"    Added {child_type}: {child.name()} (ID: {child.uniqueId().toString()})"
-            )
 
         return layer_nodes
+
+    def _log_layer_tree(self, layer: LayerNode, indent: int):
+        """レイヤーツリーを視覚的にログ出力"""
+        prefix = "  " * indent + ("└─ " if indent > 0 else "")
+        layer_type_str = {
+            LayerType.PAINT: "P",
+            LayerType.GROUP: "G",
+            LayerType.FILL: "F",
+        }.get(layer.layer_type, "?")
+        mask_str = "🎭" if layer.mask else ""
+        self._log(f"{prefix}[{layer_type_str}] {layer.name} {mask_str}")
+        for child in layer.children:
+            self._log_layer_tree(child, indent + 1)
 
     def get_pixel_data(
         self,

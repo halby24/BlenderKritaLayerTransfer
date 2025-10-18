@@ -8,6 +8,7 @@ from .action import Action
 
 T = TypeVar('T')
 
+
 class BLTDocker(DockWidget):
 
     def __init__(self):

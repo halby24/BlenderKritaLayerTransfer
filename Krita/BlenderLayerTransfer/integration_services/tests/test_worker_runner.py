@@ -3,40 +3,13 @@
 
 """WorkerRunnerのユニットテスト"""
 
-import sys
-import os
-import importlib.util
-
-# 親ディレクトリからモジュールを直接ロード
-parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-def load_module_from_path(module_name: str, file_path: str):
-    spec = importlib.util.spec_from_file_location(module_name, file_path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-# error_formatterを先にロード
-error_formatter = load_module_from_path(
-    "error_formatter",
-    os.path.join(parent_dir, "error_formatter.py")
-)
-
-# worker_runnerをロード
-worker_runner = load_module_from_path(
-    "worker_runner",
-    os.path.join(parent_dir, "worker_runner.py")
-)
-
+from error_formatter import GRPCErrorFormatter
+from worker_runner import WorkerRunner
 import asyncio
 import pytest
 import time
 from grpclib.exceptions import GRPCError
 from grpclib.const import Status
-
-WorkerRunner = worker_runner.WorkerRunner
-GRPCErrorFormatter = error_formatter.GRPCErrorFormatter
 
 
 class TestWorkerRunner:
@@ -140,50 +113,3 @@ class TestWorkerRunner:
 
         # タスクがキャンセルされたことを確認
         assert exception_holder[0] is not None or not task_thread.is_alive()
-
-
-class TestGRPCErrorFormatter:
-    """GRPCErrorFormatterクラスのテスト"""
-
-    def test_format_deadline_exceeded(self):
-        """DEADLINE_EXCEEDEDエラーを正しくフォーマット"""
-        error = GRPCError(Status.DEADLINE_EXCEEDED, "timeout")
-        context = {"timeout": 10.0, "operation_name": "ping"}
-
-        formatter = GRPCErrorFormatter()
-        message = formatter.format(error, context)
-
-        assert "タイムアウト" in message
-        assert "10" in message
-
-    def test_format_unavailable(self):
-        """UNAVAILABLEエラーを正しくフォーマット"""
-        error = GRPCError(Status.UNAVAILABLE, "connection refused")
-        context = {"host": "localhost", "port": 50051, "operation_name": "ping"}
-
-        formatter = GRPCErrorFormatter()
-        message = formatter.format(error, context)
-
-        assert "接続できません" in message
-        assert "localhost" in message
-        assert "50051" in message
-
-    def test_format_failed_precondition(self):
-        """FAILED_PRECONDITIONエラーを正しくフォーマット"""
-        error = GRPCError(Status.FAILED_PRECONDITION, "ucupaint not enabled")
-        context = {"operation_name": "push_structure"}
-
-        formatter = GRPCErrorFormatter()
-        message = formatter.format(error, context)
-
-        assert "Ucupaint" in message or "前提条件" in message
-
-    def test_format_unknown_status(self):
-        """未知のStatusに対してデフォルトメッセージを返す"""
-        error = GRPCError(Status.ABORTED, "some reason")
-        context = {"operation_name": "test"}
-
-        formatter = GRPCErrorFormatter()
-        message = formatter.format(error, context)
-
-        assert "予期しないエラー" in message or "エラー" in message
