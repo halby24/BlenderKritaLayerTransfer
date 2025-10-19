@@ -24,24 +24,7 @@ jobs:
         run: |
           IFS='.' read -r MAJ MIN PAT <<< "$VER"
           PYFILE="Blender/__init__.py"
-          python - <<'PY'
-import os, re
-fn = os.environ["PYFILE"]
-maj, min_, pat = os.environ["MAJ"], os.environ["MIN"], os.environ["PAT"]
-with open(fn, "r", encoding="utf-8") as f:
-    s = f.read()
-pattern = r'("version"\s*:\s*)\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)'
-repl    = r'\1(' + f'{maj}, {min_}, {pat}' + r')'
-ns = re.sub(pattern, repl, s)
-if s != ns:
-    with open(fn, "w", encoding="utf-8") as f:
-        f.write(ns)
-PY
-        env:
-          PYFILE: Blender/__init__.py
-          MAJ: ${{ env.MAJ }}
-          MIN: ${{ env.MIN }}
-          PAT: ${{ env.PAT }}
+          sed -i -E "s/(\"version\"[[:space:]]*:[[:space:]]*)\([[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*\)/\1($MAJ, $MIN, $PAT)/" "$PYFILE"
       - name: Commit changes
         run: |
           git config user.name  "github-actions[bot]"

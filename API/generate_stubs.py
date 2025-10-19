@@ -35,10 +35,6 @@ def generate_python_stubs(api_dir: Path, proto_dir: Path, output_dir: Path) -> b
     cmd = [
         "uv", "run", "python", "-m", "grpc_tools.protoc",
         f"-I={proto_dir}",
-        # f"--python_out={output_dir}",
-        # f"--pyi_out={output_dir}",
-        # f"--grpc_python_out={output_dir}",
-        # f"--python_betterproto_opt=pydantic_dataclasses",
         f"--python_betterproto_out={output_dir}",
         "blender.proto"
     ]

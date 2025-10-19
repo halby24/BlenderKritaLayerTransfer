@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Any
 
 # .venv内のパッケージをパスに追加
-venv_site_packages = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
-print(venv_site_packages)
-if venv_site_packages.exists() and str(venv_site_packages) not in sys.path:
-    sys.path.insert(0, str(venv_site_packages))
+venv_site_packages_dir = Path(os.path.dirname(__file__)) / ".venv" / "Lib" / "site-packages"
+modules_dir = Path(os.path.dirname(__file__)) / "modules"
+if venv_site_packages_dir.exists() and str(venv_site_packages_dir) not in sys.path:
+    sys.path.insert(0, str(venv_site_packages_dir))
+    sys.path.insert(0, str(modules_dir))
 
 import bpy
 from .ui_panels import ui_classes
