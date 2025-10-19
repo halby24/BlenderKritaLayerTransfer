@@ -70,24 +70,16 @@ class Action:
             self._log("ディレクトリが指定されていません", "ERROR")
             return
 
-        # 選択中のレイヤーを取得
-        layer_manager = self._layer_manager
-        selected_layer = layer_manager.get_selected_layer()
-
-        if not selected_layer:
-            self._log("レイヤーが選択されていません", "ERROR")
-            return
-
-        # グループレイヤーかチェック
-        if selected_layer.type() != "grouplayer":
-            self._log("選択されたレイヤーはグループレイヤーではありません", "ERROR")
+        selected_layer = self._view_model.selected_layer.getValue()
+        if selected_layer is None:
+            self._log("対象レイヤーが選択されていません", "ERROR")
             return
 
         self._log(f"レイヤー構造を収集中...", "INFO")
         self._log(f"送信先: {host}:{port}", "INFO")
         self._log(f"保存先: {directory}", "INFO")
 
-        rpc_layers = layer_manager.collect_layers(selected_layer)
+        rpc_layers = self._layer_manager.collect_layers(selected_layer)
         if not rpc_layers:
             self._log("レイヤーが見つかりません", "ERROR")
             return
@@ -95,7 +87,7 @@ class Action:
         self._log(f"収集完了: {len(rpc_layers)}個のレイヤー", "INFO")
 
         # 画像レイヤーとマスクを収集
-        layers = layer_manager.collect_image_layers_and_masks(selected_layer)
+        layers = self._layer_manager.collect_image_layers_and_masks(selected_layer)
         if not layers:
             self._log("エクスポートする画像レイヤーがありません", "WARNING")
             return

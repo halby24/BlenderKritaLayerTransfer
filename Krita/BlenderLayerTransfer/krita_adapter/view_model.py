@@ -1,7 +1,7 @@
 from typing import TypeVar, Generic
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtProperty
 from .model import Model
-from krita import Krita
+from krita import Krita, Node
 
 T = TypeVar('T')
 
@@ -30,6 +30,7 @@ class ViewModel:
     timeout_ping: Property[int] = Property(0)
     timeout_push_structure: Property[int] = Property(0)
     log: Property[str] = Property("")
+    selected_layer: Property[Node | None] = Property(None)
 
     def __init__(self):
         self._setup_notifier()
