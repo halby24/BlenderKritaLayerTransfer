@@ -6,11 +6,10 @@ BlenderとPainter間でレイヤーを双方向転送するアドオン/プラ�
 
 ## 機能
 
-- **双方向レイヤー転送**: BlenderとPainter間でレイヤー画像をPNG形式で転送
-- **レイヤー管理**: Painterのレイヤー一覧取得、表示/非表示切り替え、不透明度調整
-- **リアルタイム同期**: XMLRPCサーバーによる即座の通信
+- **双方向レイヤー転送**: BlenderとPainter間でレイヤー画像をEXR形式で転送
+- **レイヤー階層構造の転送**: グループレイヤーを含む階層構造を維持してを転送可能
+- **レイヤーメタ情報の転送**: ブレンドモード、表示表示、不透明度などのメタ情報を転送可能
 - **画像の更新**: 既存画像の上書き更新対応
-- **レイヤー階層表示**: グループレイヤーを含む階層構造の表示
 
 ## 必要環境
 
@@ -21,7 +20,7 @@ BlenderとPainter間でレイヤーを双方向転送するアドオン/プラ�
 ### Krita側
 - Krita 5.0以降
 - PyQt5（Krita内蔵）
-- Python 3.x（Krita内蔵）
+- Python 3.10（Krita内蔵）
 
 ## インストール
 
@@ -30,7 +29,7 @@ BlenderとPainter間でレイヤーを双方向転送するアドオン/プラ�
 1. `Blender`フォルダ全体をZIPファイルに圧縮
 2. Blender > Edit > Preferences > Add-ons
 3. Install... > 作成したZIPファイルを選択
-4. 「Blender Krita Layer Transfer」を有効化
+4. 「Blender Layer Transfer」を有効化
 
 ### Kritaプラグイン
 
@@ -40,56 +39,63 @@ BlenderとPainter間でレイヤーを双方向転送するアドオン/プラ�
    - Linux: `~/.local/share/krita/pykrita/`
 2. `Krita/BlenderKritaLayerTransfer.desktop`ファイルも同じディレクトリにコピー
 3. Krita > Settings > Configure Krita > Python Plugin Manager
-4. 「Blender Krita Layer Transfer」を有効化
+4. 「Blender Layer Transfer」を有効化
 5. Kritaを再起動
 
 ## 使い方
 
 ### 基本的なワークフロー
 
-1. **Kritaでサーバーを起動**
-   - Settings > Dockers > Blender Krita Layer Transfer を開く
-   - 「サーバー起動」ボタンをクリック
-   - デフォルトポート: 9001
+1. **Blenderでサーバーを起動**
+   - 3D Viewport > サイドバー(N) > Layer Transfer タブ
+   - 「Server Connection」セクションで Host と Port を確認（デフォルト: localhost:9001）
+   - 「Start Server」ボタンをクリック
+   - ステータスが「Status: Running」に変わることを確認
 
-2. **Blenderで接続**
-   - 3D Viewport > サイドバー(N) > Krita Transfer タブ
-   - Host: localhost, Port: 9001 を設定
-   - 「Test Connection」で接続確認
+2. **Kritaで接続**
+   - Windows > Dockers > Blender Layer Transfer を開く
+   - 「接続設定」で以下を入力
+     - ホスト: localhost
+     - ポート: 50051（Blenderのポート設定と合わせる）
+   - 「接続確認」ボタンで接続確認
 
 3. **画像保存ディレクトリの設定**
-   - Blender側で「Export Directory」を設定（一時ファイル保存用）
+   - Krita側で「フォルダ設定」の画像ディレクトリを指定（一時ファイル保存用）
 
 4. **レイヤー転送**
-   - 「Load Layers from Krita」でレイヤー一覧を取得
-   - レイヤーを選択
-   - 「Krita → Blender」: Kritaのレイヤーを画像としてBlenderにインポート
-   - 「Blender → Krita」: Blenderで編集した画像をKritaのレイヤーに反映
+   - Krita側「レイヤー送受信」セクションで操作
+   - 送信したいレイヤー構造を含むグループレイヤーを選択
+   - 「Blenderにレイヤー構造を送信」: Kritaのレイヤーをメタデータ付きでBlenderに送信
+   - 「Blenderから画像を読み込み」: Blenderで編集した画像をKritaに読み込み
 
 ### 詳細機能
 
-#### レイヤー操作
-- レイヤーの表示/非表示切り替え
-- 不透明度の調整
-- レイヤー情報の表示（サイズ、タイプ、ID等）
+#### サーバー管理（Blender側）
+- サーバーの起動/停止をUIから操作
+- リアルタイムステータス表示
+- ホストとポート番号の設定が可能
 
-#### 画像プレビュー
-- 「Preview Image」でTexture Paintワークスペースに自動切り替え
-- Image Editorで選択したレイヤーの画像を表示
+#### 画像ディレクトリ設定（Krita側）
+- 転送ファイルの一時保存先を指定
+- フォルダ選択ダイアログで直感的に設定可能
 
-#### デバッグモード
-- Blender > Preferences > Add-ons > Blender Krita Layer Transfer
-- 「Debug Mode」を有効化で詳細な接続情報を表示
+#### タイムアウト設定（Krita側）
+- 接続確認タイムアウト: レスポンス待機時間
+- レイヤー送信タイムアウト: 大きなレイヤー構造の転送時間調整
+
+#### ログ表示（Krita側）
+- 操作結果とエラーメッセージのリアルタイム表示
+- ログクリア機能でスッキリ管理
 
 ## 技術仕様
 
 ### 通信プロトコル
-- XMLRPC over HTTP
+- gRPC
 - IPv6デュアルスタック対応
-- デフォルトポート: 9001
+- デフォルトポート: 50051
 
 ### 画像形式
-- 転送形式: PNG（アルファチャンネル対応）
+- 転送形式: EXR 16bit float
 - アルファモード: Straight Alpha
 
 ### API機能
@@ -121,9 +127,7 @@ BlenderとPainter間でレイヤーを双方向転送するアドオン/プラ�
 
 ### 現在の制限
 - 大きな画像（4K以上）の転送は時間がかかる場合があります
-- グループレイヤーの内容は直接編集できません
 - 一部のブレンドモードは正確に反映されない可能性があります
-- 同時に複数のKritaドキュメントを開いている場合、アクティブなドキュメントのみが操作対象となります
 
 ### 今後の改善予定
 - パフォーマンスの最適化
@@ -134,35 +138,70 @@ BlenderとPainter間でレイヤーを双方向転送するアドオン/プラ�
 ## トラブルシューティング
 
 ### 接続できない場合
-1. Kritaでサーバーが起動しているか確認
-2. ファイアウォールがポート9001をブロックしていないか確認
-3. localhostの代わりに127.0.0.1を試す
+1. Blenderでサーバーが起動しているか確認（Layer Transferタブで「Status: Running」）
+2. ファイアウォールがポート設定の番号をブロックしていないか確認
+3. Krita側で「接続確認」ボタンを試す
+4. localhostの代わりに127.0.0.1を試す
 
-### レイヤーが表示されない
-1. Kritaでドキュメントが開いているか確認
-2. 「Load Layers from Krita」を再実行
+### レイヤーが送受信されない
+1. Blenderでサーバーが起動しているか確認
+2. Krita側で「接続確認」で接続状態を確認
+3. タイムアウト設定を増やしてみる
 
-### 画像が更新されない
-1. Blenderで画像をリロード（Image > Reload）
-2. 画像保存ディレクトリの権限を確認
+### タイムアウトエラーが出る
+1. Krita側の「レイヤー送信タイムアウト (秒)」を増加させる
+2. ネットワーク遅延がないか確認
+3. ファイアウォールの設定を確認
+
+### 画像保存ディレクトリ関連エラー
+1. Krita側で指定したディレクトリが存在し、書き込み権限があるか確認
+2. パスに日本語が含まれる場合は別のパスを試す
 
 ## 開発情報
 
 ### プロジェクト構造
 ```
-BlenderKritaLayerTransfer/
-├── Blender/                    # Blenderアドオン
-│   ├── __init__.py            # メインエントリーポイント
-│   ├── blender_manifest.toml  # アドオンマニフェスト
-│   ├── krita_xmlrpc_client.py # XMLRPCクライアント
-│   ├── layer_operators.py     # レイヤー操作オペレーター
-│   └── ui_panels.py           # UIパネル定義
-├── Krita/                      # Kritaプラグイン
-│   ├── BlenderKritaLayerTransfer/
-│   │   ├── __init__.py
-│   │   ├── blender_krita_layer_transfer.py  # メインプラグイン
-│   │   └── krita_layer_manager.py           # レイヤー管理
-│   └── BlenderKritaLayerTransfer.desktop    # プラグイン設定
+BlenderLayerTransfer/
+├── Blender/                       # Blenderアドオン
+│   ├── __init__.py               # メインエントリーポイント
+│   ├── blender_manifest.toml     # アドオンマニフェスト
+│   ├── ui_panels.py              # UIパネル定義
+│   ├── rpc_server.py             # gRPCサーバー実装
+│   ├── rpc_service.py            # gRPCサービス定義
+│   ├── operators.py              # Blenderオペレーター
+│   ├── properties.py             # プロパティ定義
+│   ├── layer_sync.py             # レイヤー同期処理
+│   ├── ucupaint_api.py           # UCUPaint連携API
+│   ├── error_handler.py          # エラーハンドリング
+│   ├── main_thread_dispatcher.py # メインスレッドディスパッチャー
+│   ├── gen/                      # gRPC生成コード
+│   └── tests/                    # テストファイル
+├── Krita/
+│   ├── BlenderLayerTransfer/
+│   │   ├── __init__.py           # メインエントリーポイント
+│   │   ├── krita_adapter/        # Krita統合レイヤー
+│   │   │   ├── ui.py             # UIドッカーウィジェット
+│   │   │   ├── action.py         # ユーザーアクション処理
+│   │   │   ├── view_model.py     # ビューモデル（UI状態管理）
+│   │   │   ├── layer.py          # レイヤー操作
+│   │   │   ├── doc.py            # ドキュメント操作
+│   │   │   ├── model.py          # データモデル
+│   │   │   └── constants.py      # 定数定義
+│   │   ├── integration_services/ # gRPC通信層
+│   │   │   ├── rpc_client.py     # gRPCクライアント
+│   │   │   ├── image_io.py       # 画像入出力
+│   │   │   ├── fs.py             # ファイルシステム操作
+│   │   │   ├── worker_runner.py  # ワーカースレッド管理
+│   │   │   └── error_formatter.py# エラーフォーマッター
+│   │   ├── gen/                  # gRPC生成コード
+│   │   ├── tests/                # テストファイル
+│   │   └── __init__.py
+│   ├── BlenderLayerTransfer.desktop # プラグイン設定
+│   └── README.md
+├── API/
+│   ├── *.proto                   # gRPC定義ファイル
+│   └── generate_stubs.py         # スタブ生成スクリプト
+├── tests/                        # 統合テスト
 └── README.md
 ```
 

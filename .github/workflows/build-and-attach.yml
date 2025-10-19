@@ -1,0 +1,57 @@
+name: Build and Attach Assets
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Extract version from tag
+      id: version
+      run: |
+        TAG_NAME="${{ github.event.release.tag_name }}"
+        # タグからバージョンを抽出 (例: Blender-v2.0.0 -> 2.0.0)
+        VERSION=$(echo "$TAG_NAME" | sed -E 's/.*-v?([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        echo "Building version: $VERSION"
+
+    - name: Create Blender addon package
+      run: |
+        # Blenderアドオン用のZIPファイルを作成
+        cd Blender
+        # ZIPファイルを作成（Blenderフォルダの中身をzip直下に配置）
+        zip -r ../blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip . -x "*.pyc" "*__pycache__*" "*.git*" "package-lock.json" "uv.lock" "pyproject.toml" "README.md"
+        cd ..
+        echo "Blender addon package created"
+
+    - name: Create Krita plugin package
+      run: |
+        # Kritaプラグイン用のZIPファイルを作成
+        mkdir -p krita_plugin_temp/pykrita
+        # プラグインフォルダをコピー
+        cp -r Krita/BlenderKritaLayerTransfer krita_plugin_temp/pykrita/
+        # .desktopファイルをコピー
+        cp Krita/BlenderKritaLayerTransfer.desktop krita_plugin_temp/pykrita/
+        # Manual.htmlをコピー（存在する場合）
+        if [ -f "Krita/Manual.html" ]; then
+          cp Krita/Manual.html krita_plugin_temp/pykrita/BlenderKritaLayerTransfer/
+        fi
+        # ZIPファイルを作成
+        cd krita_plugin_temp
+        zip -r ../blender_krita_layer_transfer_krita_v${{ steps.version.outputs.VERSION }}.zip pykrita/ -x "*.pyc" -x "*__pycache__*" -x "*.git*" -x "*test*.py"
+        cd ..
+        rm -rf krita_plugin_temp
+        echo "Krita plugin package created"
+
+    - name: Upload Release Assets
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          blender_krita_layer_transfer_blender_v${{ steps.version.outputs.VERSION }}.zip
+          blender_krita_layer_transfer_krita_v${{ steps.version.outputs.VERSION }}.zip
