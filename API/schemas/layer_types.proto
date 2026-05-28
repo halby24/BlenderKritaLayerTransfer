@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package layer_transfer;
+
+// レイヤータイプ
+enum LayerType {
+  LAYER_TYPE_UNSPECIFIED = 0;
+  LAYER_TYPE_PAINT = 1;
+  LAYER_TYPE_GROUP = 2;
+  LAYER_TYPE_FILL = 3;
+}
+
+// ブレンドモード
+enum BlendMode {
+  BLEND_MODE_UNSPECIFIED = 0;
+  BLEND_MODE_NORMAL = 1;
+  BLEND_MODE_MULTIPLY = 2;
+  BLEND_MODE_SCREEN = 3;
+  BLEND_MODE_OVERLAY = 4;
+  BLEND_MODE_SOFT_LIGHT = 5;
+  BLEND_MODE_HARD_LIGHT = 6;
+  BLEND_MODE_COLOR_DODGE = 7;
+  BLEND_MODE_COLOR_BURN = 8;
+  BLEND_MODE_DARKEN = 9;
+  BLEND_MODE_LIGHTEN = 10;
+  BLEND_MODE_ADD = 11;
+  BLEND_MODE_SUBTRACT = 12;
+  BLEND_MODE_DIFFERENCE = 13;
+  BLEND_MODE_EXCLUSION = 14;
+  BLEND_MODE_HUE = 15;
+  BLEND_MODE_SATURATION = 16;
+  BLEND_MODE_COLOR = 17;
+  BLEND_MODE_LUMINOSITY = 18;
+  BLEND_MODE_LINEAR_DODGE = 19;
+  BLEND_MODE_LINEAR_BURN = 20;
+  BLEND_MODE_LINEAR_LIGHT = 21;
+  BLEND_MODE_VIVID_LIGHT = 22;
+  BLEND_MODE_PIN_LIGHT = 23;
+  BLEND_MODE_HARD_MIX = 24;
+  BLEND_MODE_PASS_THROUGH = 25;
+}
+
+// マスクタイプ
+// enum MaskType {
+//   MASK_TYPE_UNSPECIFIED = 0;
+//   MASK_TYPE_TRANSPARENCY = 1;
+//   MASK_TYPE_SELECTION = 2;
+//   MASK_TYPE_LOCAL_SELECTION = 3;
+// }
+
+// // 同期モード
+// enum SyncMode {
+//   SYNC_MODE_UNSPECIFIED = 0;
+//   SYNC_MODE_MERGE = 1;
+//   SYNC_MODE_REPLACE = 2;
+//   SYNC_MODE_UPDATE = 3;
+// }
+
+// 2次元ベクトル
+// message Vector2D {
+//   double x = 1;
+//   double y = 2;
+// }
+
+// // 矩形領域
+// message Rectangle {
+//   double x = 1;      // 左上X座標
+//   double y = 2;      // 左上Y座標
+//   double width = 3;  // 幅
+//   double height = 4; // 高さ
+// }
+
+// // レイヤー画像データ
+// message LayerImage {
+//   int32 width = 1;  // 画像の幅（ピクセル）
+//   int32 height = 2; // 画像の高さ（ピクセル）
+// }
+
+// レイヤーマスク
+message LayerMask {
+  string id = 1;
+  bool enabled = 2;       // マスクの有効/無効
+  bool linked = 3;        // レイヤーとのリンク（デフォルト: true）
+  // LayerImage data = 3;    // マスクデータ（オプション）
+}
+
+// レイヤーノード（再帰的構造）
+message LayerNode {
+  string id = 1;                    // レイヤーの一意識別子
+  string name = 2;                  // レイヤー名
+  LayerType layer_type = 3;               // レイヤータイプ
+  bool visible = 4;                 // 表示/非表示（デフォルト: true）
+  double opacity = 5;               // 不透明度（0.0-1.0、デフォルト: 1.0）
+  BlendMode blend_mode = 6;         // ブレンドモード（デフォルト: normal）
+  repeated LayerNode children = 7;  // 子レイヤーのリスト（グループレイヤーの場合）
+  optional LayerMask mask = 8;               // レイヤーマスク（オプション）
+}
+
+// レイヤーツリー全体
+message LayerTree {
+  repeated LayerNode root_layers = 1; // ルートレイヤーのリスト
+}

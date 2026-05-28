@@ -1,10 +1,19 @@
 [project]
-name = "blenderkritalayertransfer"
-version = "0.1.0"
+name = "blenderlayertransfer"
+version = "2.0.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = "==3.11.*"
 dependencies = [
+    "betterproto[compiler]>=2.0.0b7",
+    "grpcio>=1.75.1",
+]
+
+[project.optional-dependencies]
+dev = [
     "blender-stubs>=3.12.27",
     "fake-bpy-module>=20250919",
+    "grpcio-tools>=1.75.1",
+    "mypy-protobuf>=3.6.0",
+    "pytest>=8.4.2",
 ]

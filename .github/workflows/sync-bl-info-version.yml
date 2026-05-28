@@ -1,0 +1,34 @@
+name: sync bl_info version
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Extract version from manifest
+        id: ver
+        run: |
+          ver=$(jq -r '.Blender' .release-please-manifest.json)
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Update bl_info tuple in addon
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          IFS='.' read -r MAJ MIN PAT <<< "$VER"
+          PYFILE="Blender/__init__.py"
+          sed -i -E "s/(\"version\"[[:space:]]*:[[:space:]]*)\([[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*\)/\1($MAJ, $MIN, $PAT)/" "$PYFILE"
+      - name: Commit changes
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: sync bl_info.version to ${{ steps.ver.outputs.version }}" || echo "no changes"
+          git push

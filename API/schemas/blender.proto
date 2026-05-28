@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package layer_transfer;
+
+import "layer_types.proto";
+
+// Blender RPC Service (サーバー専用)
+service Blender {
+  // 接続確認用
+  rpc Ping(PingRequest) returns (PingResponse);
+
+  // レイヤー構造全体を受信（Painterから送信）
+  rpc PushStructure(PushStructureRequest) returns (PushStructureResponse);
+
+  // 全ての画像を保存
+  rpc SaveAllImages(SaveAllImagesRequest) returns (SaveAllImagesResponse);
+}
+
+// Ping リクエスト
+message PingRequest {
+}
+
+// Ping レスポンス
+message PingResponse {
+  int64 timestamp = 2; // タイムスタンプ（Unix時間ミリ秒）
+}
+
+// PushStructure リクエスト
+message PushStructureRequest {
+  repeated LayerNode structure = 1; // 送信するレイヤー構造
+  string directory = 2;             // 画像ディレクトリパス
+}
+
+// PushStructure レスポンス
+message PushStructureResponse {
+  bool success = 1;                     // 送信結果
+}
+
+// SaveAllImages リクエスト
+message SaveAllImagesRequest {
+}
+
+// SaveAllImages レスポンス
+message SaveAllImagesResponse {
+  bool success = 1;               // 保存結果
+}

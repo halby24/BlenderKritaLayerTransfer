@@ -11,122 +11,108 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
-import bpy
-from bpy.types import Panel
+from bpy.types import Panel, Context
+import importlib.util
 
 
-class VIEW3D_PT_krita_transfer(Panel):
-    """サイドバーパネル"""
-    bl_label = "Krita Layer Transfer"
-    bl_idname = "VIEW3D_PT_krita_transfer"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Krita Transfer"
+class VIEW3D_PT_ucupaint_error(Panel):
+    """ucupaintがない場合のエラーパネル"""
 
-    def draw(self, context):
+    bl_label = "Layer Transfer"
+    bl_idname = "VIEW3D_PT_ucupaint_error"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Layer Transfer"
+
+    @classmethod
+    def poll(cls, context: Context):
+        """ucupaintが利用できない場合のみ表示"""
+        exist_ucupaint = importlib.util.find_spec("bl_ext.blender_org.ucupaint")
+        return exist_ucupaint is None
+
+    def draw(self, context: Context):
         layout = self.layout
-        props = context.scene.krita_transfer_props
+
+        # エラーメッセージ
+        box = layout.box()
+        box.alert = True
+        box.label(text="⚠ UCUPaint is Required", icon="ERROR")
+
+        col = box.column(align=True)
+        col.label(text="This addon requires UCUPaint to function.")
+        col.label(text="Please install UCUPaint from:")
+        col.label(text="Extensions > Get Extensions > UCUPaint")
+
+        # インストール手順
+        help_box = layout.box()
+        help_box.label(text="Installation Steps:", icon="INFO")
+        col = help_box.column(align=True)
+        col.label(text="1. Go to Edit > Preferences > Get Extensions")
+        col.label(text="2. Search for 'UCUPaint'")
+        col.label(text="3. Install UCUPaint")
+        col.label(text="4. Restart Blender")
+
+
+class VIEW3D_PT_layer_transfer(Panel):
+    """サイドバーパネル"""
+
+    bl_label = "Layer Transfer"
+    bl_idname = "VIEW3D_PT_layer_transfer"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Layer Transfer"
+
+    @classmethod
+    def poll(cls, contex: Context):
+        """ucupaintが利用可能な場合のみ表示"""
+        exist_ucupaint = importlib.util.find_spec("bl_ext.blender_org.ucupaint")
+        return exist_ucupaint is not None
+
+    def draw(self, context: Context):
+        layout = self.layout
+        props = context.scene.layer_transfer_props
 
         # サーバー接続設定
         box = layout.box()
-        box.label(text="Krita Server Connection:", icon='NETWORK_DRIVE')
-        
+        box.label(text="Server Connection:", icon="NETWORK_DRIVE")
+
         row = box.row(align=True)
-        row.prop(props, "xmlrpc_host", text="Host")
-        row.prop(props, "xmlrpc_port", text="Port")
-        
-        row = box.row(align=True)
-        row.operator("krita.test_connection", text="Test Connection", icon='LINKED')
-        row.operator("krita.refresh_layers", text="", icon='FILE_REFRESH')
+        row.prop(props.rpc, "host", text="Host")
+        row.prop(props.rpc, "port", text="Port")
+
+        # サーバー状態表示
+        from . import rpc_server
+
+        status_row = box.row()
+        if rpc_server.is_server_running():
+            status_row.label(text="Status: Running", icon="CHECKMARK")
+        else:
+            status_row.label(text="Status: Stopped", icon="X")
+
+        # サーバー起動・停止ボタン
+        server_row = box.row(align=True)
+        server_row.scale_y = 1.5
+
+        if not rpc_server.is_server_running():
+            server_row.operator("bklt.start_server", text="Start Server", icon="PLAY")
+        else:
+            server_row.operator("bklt.stop_server", text="Stop Server", icon="PAUSE")
 
         # 画像保存ディレクトリ設定
         image_box = layout.box()
-        image_box.label(text="Image Export Settings:", icon='FILE_FOLDER')
-        
-        image_box.prop(props, "image_directory", text="Export Directory")
+        image_box.label(text="Image Export Settings:", icon="FILE_FOLDER")
 
-        layout.separator()
-
-        # 操作ボタン
-        col = layout.column(align=True)
-        col.label(text="Layer Operations:")
-        
-        # Kritaからレイヤー読み込み
-        col.operator("krita.refresh_layers", text="Load Layers from Krita", icon='IMPORT')
-
-
-class VIEW3D_PT_krita_layers(Panel):
-    """Kritaレイヤー一覧パネル"""
-    bl_label = "Krita Layers"
-    bl_idname = "VIEW3D_PT_krita_layers"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "Krita Transfer"
-    bl_parent_id = "VIEW3D_PT_krita_transfer"
-
-    def draw(self, context):
-        layout = self.layout
-        props = context.scene.krita_transfer_props
-
-        if len(props.krita_layers) == 0:
-            layout.label(text="レイヤーがありません", icon='INFO')
-            layout.label(text="「Load Layers from Krita」で読み込んでください")
-            return
-
-        # レイヤー一覧
-        box = layout.box()
-        box.label(text=f"Layers ({len(props.krita_layers)}):", icon='OUTLINER')
-
-        # Kritaのレイヤー順序に合わせて表示（必要に応じて reversed() を追加/削除）
-        for i, layer in enumerate(props.krita_layers):
-            row = box.row(align=True)
-            
-            # 選択状態の背景色
-            if props.selected_layer_index == i:
-                row.alert = True
-            
-            # レイヤー選択ボタン
-            select_op = row.operator("krita.select_layer", text="", icon='RADIOBUT_ON' if props.selected_layer_index == i else 'RADIOBUT_OFF')
-            select_op.layer_index = i
-            
-            # レイヤータイプアイコン
-            type_icon = 'OUTLINER_OB_GROUP_INSTANCE' if layer.layer_type == 'grouplayer' else 'IMAGE_DATA'
-            row.label(text="", icon=type_icon)
-            
-            # レイヤー名のみ表示（階層表示なし）
-            layer_display_name = layer.layer_name.split('/')[-1] if '/' in layer.layer_name else layer.layer_name
-            row.label(text=layer_display_name)
-        
-        # 選択されたレイヤーの情報表示
-        if props.selected_layer_index >= 0 and props.selected_layer_index < len(props.krita_layers):
-            selected_layer = props.krita_layers[props.selected_layer_index]
-            
-            # 選択されたレイヤーの情報ボックス
-            info_box = layout.box()
-            info_box.label(text="Selected Layer:", icon='OBJECT_DATA')
-            
-            info_row = info_box.row()
-            info_row.label(text=f"Name: {selected_layer.layer_name}")
-            
-            id_row = info_box.row()
-            id_row.label(text=f"ID: {selected_layer.layer_id}")
-            
-            detail_row = info_box.row(align=True)
-            detail_row.label(text=f"Size: {selected_layer.width}x{selected_layer.height}")
-            detail_row.label(text=f"Type: {selected_layer.layer_type}")
-            
-            # アクションボタン
-            action_row = info_box.row(align=True)
-            action_row.operator("krita.layer_to_image", text="Krita → Blender", icon='IMPORT')
-            action_row.operator("krita.image_to_layer", text="Blender → Krita", icon='EXPORT')
-            
-            # プレビューボタン
-            preview_row = info_box.row(align=True)
-            preview_row.operator("krita.preview_image", text="Preview Image", icon='IMAGE_DATA')
+        # ディレクトリパス表示（編集不可）
+        dir_row = image_box.row()
+        dir_row.label(text="Export Directory:")
+        if props.image_directory:
+            dir_row.label(text=props.image_directory)
+        else:
+            dir_row.label(text="(Not Set)")
 
 
 # UIクラスのリスト（登録用）
-ui_classes = [
-    VIEW3D_PT_krita_transfer,
-    VIEW3D_PT_krita_layers,
+ui_classes: list[type] = [
+    VIEW3D_PT_ucupaint_error,
+    VIEW3D_PT_layer_transfer,
 ]

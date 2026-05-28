@@ -1,2 +1,6 @@
 __pycache__
 *.local*
+.env
+Krita/BlenderLayerTransfer/bin/
+.pytest_cache
+gen/

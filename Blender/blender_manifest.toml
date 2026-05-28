@@ -1,11 +1,11 @@
 schema_version = "1.0.0"
 
 # アドオンのメタ情報
-id = "blender_krita_layer_transfer"
+id = "blender_layer_transfer"
 version = "1.0.0"
-name = "Blender Krita Layer Transfer"
-tagline = "Transfer layers between Blender and Krita"
-maintainer = "Your Name <your.email@example.com>"
+name = "Blender Layer Transfer"
+tagline = "Transfer layers between Blender and Painter"
+maintainer = "HALBY <develop@halby24.com>"
 type = "add-on"
 
 # サポートするプラットフォーム
@@ -21,7 +21,5 @@ license = [
 
 # 権限
 [permissions]
-# ファイルシステムアクセス（Kritaファイルの読み書き）
-files = "Import/export Krita files"
 # ネットワークアクセス（将来的な機能拡張用）
 network = "Optional: For future cloud sync features"
