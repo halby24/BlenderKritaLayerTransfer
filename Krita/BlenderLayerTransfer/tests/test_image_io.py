@@ -73,7 +73,7 @@ class TestImageIO:
 
         # PNG→EXR変換
         exr_path = os.path.join(self.temp_dir, "test.exr")
-        ImageIO.write_exr(
+        ImageIO.write_image(
             exr_path,
             original_pixels.tobytes(),
             width,
@@ -83,7 +83,7 @@ class TestImageIO:
         )
 
         # EXR→PNG変換
-        restored_bytes = ImageIO.read_exr(exr_path, "U8", "sRGB")
+        restored_bytes = ImageIO.read_image(exr_path, "U8", "sRGB")
         restored_pixels = np.frombuffer(restored_bytes, dtype=np.uint8).reshape(height, width, 4)
 
         # ピクセル値の比較 (±1の誤差を許容)
@@ -104,7 +104,7 @@ class TestImageIO:
 
         # PNG→EXR変換 (sRGBとして読み込み、Linear Rec.709に変換)
         exr_path = os.path.join(self.temp_dir, "test.exr")
-        ImageIO.write_exr(
+        ImageIO.write_image(
             exr_path,
             original_pixels.tobytes(),
             width,
@@ -114,7 +114,7 @@ class TestImageIO:
         )
 
         # EXR→F16変換 (sRGBに戻す)
-        restored_bytes = ImageIO.read_exr(exr_path, "F16", "sRGB")
+        restored_bytes = ImageIO.read_image(exr_path, "F16", "sRGB")
         restored_f16 = np.frombuffer(restored_bytes, dtype=np.float16).reshape(height, width, 4)
 
         # F16からU8に戻して比較
@@ -137,7 +137,7 @@ class TestImageIO:
 
         # 異なるエイリアスでEXRを書き込み
         for alias in ["U8", "8BIT", "UINT8"]:
-            ImageIO.write_exr(
+            ImageIO.write_image(
                 exr_path,
                 original_pixels.tobytes(),
                 width,
@@ -147,7 +147,7 @@ class TestImageIO:
             )
 
             # 読み込みも同様にテスト
-            restored_bytes = ImageIO.read_exr(exr_path, alias, "sRGB")
+            restored_bytes = ImageIO.read_image(exr_path, alias, "sRGB")
             restored_pixels = np.frombuffer(restored_bytes, dtype=np.uint8).reshape(height, width, 4)
 
             diff = np.abs(original_pixels.astype(np.int16) - restored_pixels.astype(np.int16))
@@ -167,7 +167,7 @@ class TestImageIO:
         # 異なるcolor_profileで書き込み
         for profile in ["sRGB", "Linear Rec.709", "Rec.2020", "Display P3"]:
             try:
-                ImageIO.write_exr(
+                ImageIO.write_image(
                     exr_path,
                     red_pixels.tobytes(),
                     width,
@@ -177,7 +177,7 @@ class TestImageIO:
                 )
 
                 # 読み込みテスト
-                restored_bytes = ImageIO.read_exr(exr_path, "U8", profile)
+                restored_bytes = ImageIO.read_image(exr_path, "U8", profile)
                 assert restored_bytes is not None
                 assert len(restored_bytes) == width * height * 4
             except Exception as e:

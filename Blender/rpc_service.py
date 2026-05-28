@@ -73,7 +73,9 @@ class BlenderService(BlenderBase):
     ) -> SaveAllImagesResponse:
         """すべての画像を保存"""
         def save_images_task():
-            bpy.ops.image.save_all_modified()
+            for img in bpy.data.images:
+                if img.is_dirty and img.filepath:
+                    img.save()
 
         dispatcher = MainThreadDispatcher(save_images_task)
         await asyncio.wait_for(dispatcher.run(), timeout=layer_sync.TIMEOUT_FILE_IO)

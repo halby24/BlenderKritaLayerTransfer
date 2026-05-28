@@ -1,7 +1,6 @@
 from array import array
 from dataclasses import dataclass
 from genericpath import exists
-from pathlib import Path
 import bpy
 from bpy.types import Context, Image
 
@@ -129,8 +128,8 @@ def create_layers(context: Context, layers: list[Layer], directory: str) -> None
 def _load_image(filepath: str, layer_name: str) -> Image:
     image = bpy.data.images.load(filepath)
     image.name = layer_name
-    _configure_image_settings(image)
-    print(f"✅ 画像読み込み成功: '{layer_name}' <- {filepath} (Linear Rec.709, Straight Alpha)")
+    # _configure_image_settings(image)
+    print(f"✅ 画像読み込み成功: '{layer_name}' <- {filepath}")
     return image
 
 def _configure_image_settings(image: Image) -> None:
@@ -202,7 +201,7 @@ def _create_paint_layer(
     Raises:
         LayerSyncError: 画像読み込み/レイヤー作成失敗時
     """
-    filepath = f"{directory}/{layer.original_id}.exr"
+    filepath = f"{directory}/{layer.original_id}.png"
 
     if exists(filepath):
         image = _load_image(filepath, layer.name)

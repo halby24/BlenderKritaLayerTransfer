@@ -102,12 +102,12 @@ class Action:
         last_exports: dict[str, datetime] = {}
         for layer in layers:
             uuid = layer.uniqueId().toString()
-            export_path = Path(directory) / f"{uuid}.exr"
+            export_path = Path(directory) / f"{uuid}"
             pixel_bytes = self._layer_manager.get_pixel_data(layer)
             if not pixel_bytes:
                 continue
 
-            ImageIO.write_exr(
+            ImageIO.write_image(
                 file_path=str(export_path),
                 pixel_bytes=pixel_bytes,
                 width=doc.width(),
@@ -141,10 +141,10 @@ class Action:
         # [フェーズ1] メインスレッド: メタデータ取得
         doc = Doc.doc()
 
-        last_export = self._model.last_updated
-        if not last_export:
-            self._log("レイヤーがエクスポートされた形跡がありません", "ERROR")
-            return
+        # last_export = self._model.last_updated
+        # if not last_export:
+        #     self._log("レイヤーがエクスポートされた形跡がありません", "ERROR")
+        #     return
 
         # [フェーズ2] ワーカースレッド: RPC呼び出し
         host = self._view_model.host.getValue()
@@ -162,12 +162,12 @@ class Action:
             return
 
         # [フェーズ3] メインスレッド: ファイル処理
-        exr_files = self._collect_and_filter_exr_files(directory, last_export)
-        if not exr_files:
+        image_files = self._collect_image_files(directory)
+        if not image_files:
             self._log("フォルダ内に更新された画像が見つかりませんでした", "WARNING")
             return
 
-        self._import_layers_from_files(doc, exr_files)
+        self._import_layers_from_files(doc, image_files)
         doc.refreshProjection()
 
     def _run_rpc(self, coro: Coroutine[Any, Any, T], name: str, host: str, port: int, timeout: float):
@@ -184,20 +184,20 @@ class Action:
             return
 
 
-    def _collect_and_filter_exr_files(
-        self,
-        directory: str,
-        last_updated: Dict[str, datetime],
-    ) -> List[Tuple[str, str, datetime]]:
-        exr_files = self._collect_exr_files(directory)
-        filtered: list[tuple[str, str, datetime]] = []
-        for layer_id, file_path, file_mtime in exr_files:
-            needs_update = last_updated[layer_id] < file_mtime
-            if needs_update:
-                filtered.append((layer_id, file_path, file_mtime))
-        return filtered
+    # def _collect_image_files(
+    #     self,
+    #     directory: str,
+    #     last_updated: Dict[str, datetime],
+    # ) -> List[Tuple[str, str, datetime]]:
+    #     exr_files = self._collect_image_files(directory)
+    #     filtered: list[tuple[str, str, datetime]] = []
+    #     for layer_id, file_path, file_mtime in exr_files:
+    #         needs_update = last_updated[layer_id] < file_mtime
+    #         if needs_update:
+    #             filtered.append((layer_id, file_path, file_mtime))
+    #     return filtered
 
-    def _collect_exr_files(self, directory: str) -> List[Tuple[str, str, datetime]]:
+    def _collect_image_files(self, directory: str) -> List[Tuple[str, str, datetime]]:
         import os
 
         results: List[Tuple[str, str, datetime]] = []
@@ -206,7 +206,7 @@ class Action:
                 return results
 
             for filename in os.listdir(directory):
-                if not filename.lower().endswith(".exr"):
+                if not filename.lower().endswith(".png"):
                     continue
 
                 file_path = os.path.join(directory, filename)
@@ -237,10 +237,10 @@ class Action:
                 self._log(f"  スキップ: {layer_id} (レイヤーなし)", "INFO")
                 continue
 
-            import_data = self._image_transfer.read_exr(
+            import_data = self._image_transfer.read_image(
                 file_path=file_path,
                 target_color_depth=target_color_depth,
-                color_profile=color_profile,
+                # color_profile=color_profile,
             )
             if not import_data:
                 self._log(f"  スキップ: {layer_id} (画像読み込み失敗)", "WARNING")

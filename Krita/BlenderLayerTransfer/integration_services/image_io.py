@@ -38,7 +38,7 @@ class ImageIO:
     _CONFIG_PATH = Path(__file__).with_name("config.ocio")
 
     @staticmethod
-    def write_exr(
+    def write_image(
         file_path: str,
         pixel_bytes: bytes,
         width: int,
@@ -46,47 +46,51 @@ class ImageIO:
         color_depth: str,
         color_profile: str,
     ) -> bool:
+        file_path += ".png"
         # file_pathのディレクトリが存在することを確認
         directory = os.path.dirname(file_path)
         assert not directory or os.path.exists(directory), f"ディレクトリが存在しません: {directory}"
 
-        # BGRA->RGBA, halfに変換
+        # BGRA->RGBA, 16bitに変換
         oiio_type, np_type = ImageIO._color_depth_to_types(color_depth)
         arr = np.frombuffer(pixel_bytes, dtype=np_type).reshape((height, width, 4))
-        img = oiio.ImageBuf(oiio.ImageSpec(width, height, 4, oiio_type))
+
+        # 16bit PNGとして出力
+        spec = oiio.ImageSpec(width, height, 4, oiio_type)
+        spec.attribute("png:bitdepth", 16)
+        # カラープロファイル名を正規化してメタデータに保存
+        normalized_profile = ImageIO._create_color_profile_name(color_profile)
+        spec.attribute("ColorSpace", normalized_profile)
+        spec.attribute("oiio:UnassociatedAlpha", 1)
+
+        img = oiio.ImageBuf(spec)
         img.set_pixels(oiio.ROI.All, arr)
         img = oiio.ImageBufAlgo.channels(img, (2, 1, 0, 3), newchannelnames=("R", "G", "B", "A"))
-        img = oiio.ImageBufAlgo.copy(img, convert=oiio.HALF)
-
-        # Kritaのカラープロファイルに基づいてソースカラースペースを決定
-        source_space = ImageIO._resolve_doc_space(color_profile, prefer_linear=False)
-        img = oiio.ImageBufAlgo.colorconvert(img, source_space, ImageIO.LINEAR_REC709, unpremult=False)
 
         img.write(file_path)
         return True
 
     @staticmethod
-    def read_exr(
+    def read_image(
         file_path: str,
         target_color_depth: str,
-        color_profile: str,
     ) -> bytes:
         # ファイルの存在確認
         assert os.path.exists(file_path), f"ファイルが存在しません"
         oiio_type, _ = ImageIO._color_depth_to_types(target_color_depth)
 
-        # EXRファイルを読み込み (Linear Rec.709)
+        # PNGファイルを読み込み
+        config = oiio.ImageSpec()
+        config.attribute("oiio:UnassociatedAlpha", 1)
         inp = oiio.ImageInput.open(file_path)
         if not inp:
             raise RuntimeError("OpenImageIOでファイルを開けませんでした")
         try:
-            img = oiio.ImageBuf(file_path)
+            img = oiio.ImageBuf(file_path, 0, 0, config)
         finally:
             inp.close()
 
-        # RGBA->BGRA, halfに変換
-        target_space = ImageIO._resolve_doc_space(color_profile, prefer_linear=False)
-        img = oiio.ImageBufAlgo.colorconvert(img, ImageIO.LINEAR_REC709, target_space, unpremult=False)
+        # RGBA->BGRA
         img = oiio.ImageBufAlgo.channels(img, (2, 1, 0, 3), newchannelnames=("B", "G", "R", "A"))
 
         np_array = img.get_pixels(oiio_type)
@@ -99,6 +103,40 @@ class ImageIO:
         rgb_roi.chbegin = 0
         rgb_roi.chend = 2
         return rgb_roi
+
+    @staticmethod
+    def _create_color_profile_name(color_profile: str) -> str:
+        """Kritaのcolor profile名を一般的なカラープロファイル名に変換
+
+        Args:
+            color_profile: Kritaから取得したcolor profile名
+
+        Returns:
+            一般的なカラープロファイル名 (sRGB, Display P3, Rec.2020, ACEScg など)
+        """
+        profile = (color_profile or "").lower()
+
+        if "acescg" in profile:
+            return "ACEScg"
+        if "aces" in profile:
+            return "ACES2065-1"
+        if "display" in profile and "p3" in profile:
+            return "Display P3"
+        if "p3" in profile:
+            return "Display P3"
+        if "2020" in profile or "rec2020" in profile or "rec.2020" in profile:
+            return "Rec.2020"
+        if "709" in profile or "rec709" in profile or "rec.709" in profile:
+            return "Rec.709"
+        if "srgb" in profile or "sRGB" in color_profile:
+            return "sRGB"
+        if "adobe" in profile and "rgb" in profile:
+            return "Adobe RGB"
+        if "prophoto" in profile:
+            return "ProPhoto RGB"
+
+        # デフォルトはsRGB
+        return "sRGB"
 
     @staticmethod
     def _resolve_doc_space(color_profile: str, prefer_linear: bool) -> str:
